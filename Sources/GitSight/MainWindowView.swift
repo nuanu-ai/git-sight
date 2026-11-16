@@ -282,8 +282,8 @@ private struct SidebarFooter: View {
                     .help(errorMessage)
             }
             if let pullRequestError = model.pullRequestError {
-                // The badges shown are from the last time gh answered.
-                Label("Couldn't read pull requests", systemImage: "exclamationmark.triangle")
+                // The badges shown are from the last time gh answered. Short, so the label fits the narrowest sidebar.
+                Label("Couldn't read PRs", systemImage: "exclamationmark.triangle")
                     .fixedSize()
                     .foregroundStyle(.orange)
                     .help(pullRequestError)

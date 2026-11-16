@@ -35,7 +35,7 @@ Repositories are sorted by weight: size × age × risk. Size is files for uncomm
 - **Live.** An FSEvents watcher rereads only the repository that changed. Edits, commits and stashes show up within a second, and repositories touched in the last 15 minutes move up under "Live now".
 - **Files and diffs.** Click a row in the graph and its files open under it. Click a file and its diff opens below.
 - **Pull requests.** A branch with a pull request on GitHub shows its number, whether it is open, a draft, merged or closed, how its checks went and what review decided. Click it to open the pull request. A fork asks its `upstream` remote, a clone `origin`. They are read with the [GitHub CLI](https://cli.github.com), which has to be installed and logged in (`brew install gh`, `gh auth login`): with a scan, at most every four minutes, and on ⇧⌘R.
-- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do, with the branch's pull request. It always asks the agent to wait for your go-ahead before deleting anything.
+- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do; a branch's request links its pull request. It always asks the agent to wait for your go-ahead before deleting anything.
 - **Readable.** ⌘+ and ⌘− scale all text, the graph included.
 
 ## Read-only, and it means it

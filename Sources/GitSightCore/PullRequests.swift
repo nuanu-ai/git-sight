@@ -68,8 +68,10 @@ public enum PullRequestError: Error, Equatable, LocalizedError {
         switch self {
         case .ghNotFound:
             return "The GitHub CLI isn't in /opt/homebrew/bin, /usr/local/bin or PATH. Install it with `brew install gh`, then run `gh auth login`."
-        case .ghFailed(let repository, let status, let message):
-            return "gh couldn't list the pull requests of \(repository) (exit status \(status)): \(message)"
+        case .ghFailed(_, let status, let message):
+            // Without the repository: a logged-out gh fails every repository alike, and the window says that once.
+            // gh's own message names the repository when only that one fails.
+            return "gh failed with exit status \(status): \(message)"
         case .malformedOutput(let repository):
             return "gh's list of the pull requests of \(repository) isn't the JSON Git Sight asked for."
         }
