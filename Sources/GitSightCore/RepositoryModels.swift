@@ -250,8 +250,8 @@ public struct RepositorySnapshot: Equatable {
     public let stashes: [StashSnapshot]
     /// Origin's page on the web, e.g. https://github.com/owner/name.
     public let remoteWebURL: URL?
-    /// The page of the remote named upstream, which a fork's pull requests go to.
-    public let upstreamWebURL: URL?
+    /// Every remote's page on the web, by remote name; origin's is also `remoteWebURL`.
+    public let remoteWebURLs: [String: URL]
     public let lastActivity: Date?
     public let hasRemote: Bool
     /// The branch work is merged into, e.g. "main"; nil when the repository has none to tell.
@@ -273,7 +273,7 @@ public struct RepositorySnapshot: Equatable {
         branches: [BranchSnapshot] = [],
         stashes: [StashSnapshot] = [],
         remoteWebURL: URL? = nil,
-        upstreamWebURL: URL? = nil,
+        remoteWebURLs: [String: URL] = [:],
         lastActivity: Date? = nil,
         hasRemote: Bool = true,
         baseBranch: String? = nil,
@@ -291,7 +291,7 @@ public struct RepositorySnapshot: Equatable {
         self.branches = branches
         self.stashes = stashes
         self.remoteWebURL = remoteWebURL
-        self.upstreamWebURL = upstreamWebURL
+        self.remoteWebURLs = remoteWebURLs
         self.lastActivity = lastActivity
         self.hasRemote = hasRemote
         self.baseBranch = baseBranch

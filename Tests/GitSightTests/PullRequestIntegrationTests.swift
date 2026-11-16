@@ -253,7 +253,7 @@ enum PullRequestIntegrationTests {
             path: root,
             name: "widgets",
             remoteWebURL: URL(string: "https://github.com/Me/widgets"),
-            upstreamWebURL: URL(string: "https://github.com/acme/widgets")
+            remoteWebURLs: ["origin": URL(string: "https://github.com/Me/widgets")!, "upstream": URL(string: "https://github.com/acme/widgets")!]
         )
     }
 

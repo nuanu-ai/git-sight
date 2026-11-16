@@ -25,7 +25,7 @@ extension RepositorySnapshot {
     /// Where this repository's branches are proposed: upstream when it is on GitHub, since a fork's pull requests
     /// are opened there, else origin when it is on GitHub. Nil for a repository on any other server.
     public var pullRequestRepository: GitHubRepository? {
-        upstreamWebURL.flatMap(GitHubRepository.init(webURL:)) ?? remoteWebURL.flatMap(GitHubRepository.init(webURL:))
+        remoteWebURLs["upstream"].flatMap(GitHubRepository.init(webURL:)) ?? remoteWebURLs["origin"].flatMap(GitHubRepository.init(webURL:))
     }
 }
 
@@ -99,7 +99,7 @@ public struct PullRequestReader {
     /// count: a stranger's fork may have a branch with the same name. A repository that isn't on GitHub has none.
     public func pullRequests(for repository: RepositorySnapshot) throws -> [String: PullRequestInfo] {
         guard let target = repository.pullRequestRepository else { return [:] }
-        let owners = Set([target, repository.remoteWebURL.flatMap(GitHubRepository.init(webURL:))].compactMap { $0?.owner.lowercased() })
+        let owners = Set([target, repository.remoteWebURLs["origin"].flatMap(GitHubRepository.init(webURL:))].compactMap { $0?.owner.lowercased() })
         guard let executable = gh ?? Self.locateGH(), FileManager.default.isExecutableFile(atPath: executable) else {
             throw PullRequestError.ghNotFound
         }

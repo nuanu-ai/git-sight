@@ -44,8 +44,8 @@ public struct RepositoryInspector {
             worktrees: worktrees,
             branches: branches,
             stashes: stashes,
-            remoteWebURL: config.origin.flatMap(webURL(from:)),
-            upstreamWebURL: config.upstream.flatMap(webURL(from:)),
+            remoteWebURL: config.urls["origin"].flatMap(webURL(from:)),
+            remoteWebURLs: config.urls.compactMapValues(webURL(from:)),
             lastActivity: lastActivity,
             hasRemote: hasRemote,
             baseBranch: base?.name,
@@ -172,9 +172,9 @@ public struct RepositoryInspector {
         try config(in: worktreeURL).filtersOff
     }
 
-    /// What inspect reads from config, in one call: the filters to turn off, the remotes, origin's and upstream's
-    /// URLs as git remote get-url gives them, and whether core.bare may make the repository bare.
-    private typealias Config = (filtersOff: [(key: String, value: String)], remotes: Set<String>, origin: String?, upstream: String?, mayBeBare: Bool)
+    /// What inspect reads from config, in one call: the filters to turn off, the remotes, each remote's URL as
+    /// git remote get-url gives it, and whether core.bare may make the repository bare.
+    private typealias Config = (filtersOff: [(key: String, value: String)], remotes: Set<String>, urls: [String: String], mayBeBare: Bool)
 
     private func config(in worktreeURL: URL) throws -> Config {
         // "<scope>\0<key>\n<value>\0" for each entry; a key set with no value has no newline.
@@ -184,8 +184,7 @@ public struct RepositoryInspector {
         let tokens = output.split(separator: "\0", omittingEmptySubsequences: false)
         var drivers: Set<String> = []
         var remotes: Set<String> = []
-        var origin: String?
-        var upstream: String?
+        var urls: [String: String] = [:]
         var rewrites: [(base: String, prefix: String)] = []
         var mayBeBare = false
         for index in stride(from: 0, to: tokens.count - 1, by: 2) {
@@ -198,8 +197,7 @@ public struct RepositoryInspector {
                 if tokens[index] != "global", tokens[index] != "system" { drivers.insert(subsection) }
             } else if key.hasPrefix("remote.") {
                 remotes.insert(subsection)
-                if key == "remote.origin.url", origin == nil { origin = value }
-                if key == "remote.upstream.url", upstream == nil { upstream = value }
+                if key.hasSuffix(".url"), urls[subsection] == nil, let value { urls[subsection] = value }
             } else if key.hasPrefix("url.") {
                 rewrites.append((subsection, value ?? ""))
             } else {
@@ -207,15 +205,15 @@ public struct RepositoryInspector {
             }
         }
         // url.<base>.insteadOf: the longest prefix that matches is replaced by its base; the first of equals wins.
-        func rewritten(_ url: String?) -> String? {
-            guard let url, let rewrite = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) else { return url }
+        func rewritten(_ url: String) -> String {
+            guard let rewrite = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) else { return url }
             return rewrite.base + url.dropFirst(rewrite.prefix.count)
         }
         let filtersOff = drivers.sorted().flatMap { driver in
             ["clean", "smudge", "process"].map { (key: "filter.\(driver).\($0)", value: "") }
                 + [(key: "filter.\(driver).required", value: "false")]
         }
-        return (filtersOff, remotes, rewritten(origin), rewritten(upstream), mayBeBare)
+        return (filtersOff, remotes, urls.mapValues(rewritten), mayBeBare)
     }
 
     /// Uncommitted files of one worktree; untracked files have status "?".
