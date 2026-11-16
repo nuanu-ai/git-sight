@@ -56,10 +56,24 @@ public struct PullRequestInfo: Equatable, Sendable {
 }
 
 /// Why pull requests couldn't be read.
-public enum PullRequestError: Error, Equatable {
+public enum PullRequestError: Error, Equatable, LocalizedError {
+    /// gh is neither at the path given nor where it is looked for.
     case ghNotFound
+    /// gh ended with an error, for example because it isn't logged in. `message` is the first line it printed.
     case ghFailed(repository: String, status: Int32, message: String)
+    /// gh printed something other than the list of pull requests asked for.
     case malformedOutput(repository: String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .ghNotFound:
+            return "The GitHub CLI isn't in /opt/homebrew/bin, /usr/local/bin or PATH. Install it with `brew install gh`, then run `gh auth login`."
+        case .ghFailed(let repository, let status, let message):
+            return "gh couldn't list the pull requests of \(repository) (exit status \(status)): \(message)"
+        case .malformedOutput(let repository):
+            return "gh's list of the pull requests of \(repository) isn't the JSON Git Sight asked for."
+        }
+    }
 }
 
 /// Reads pull requests with the GitHub CLI. It only lists them; it never changes anything on GitHub.
@@ -84,7 +98,9 @@ public struct PullRequestReader {
     public func pullRequests(for repository: RepositorySnapshot) throws -> [String: PullRequestInfo] {
         guard let target = repository.pullRequestRepository else { return [:] }
         let owners = Set([target, repository.remoteWebURL.flatMap(GitHubRepository.init(webURL:))].compactMap { $0?.owner.lowercased() })
-        let executable = gh ?? Self.locateGH() ?? "gh"
+        guard let executable = gh ?? Self.locateGH(), FileManager.default.isExecutableFile(atPath: executable) else {
+            throw PullRequestError.ghNotFound
+        }
         // gh must not wait for an answer nobody can give, nor color its output or check for updates.
         let environment = ProcessInfo.processInfo.environment.merging([
             "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "GH_NO_UPDATE_NOTIFIER": "1"
@@ -101,9 +117,17 @@ public struct PullRequestReader {
             label: "gh pr list -R \(target.slug)",
             errorDomain: "GitSight.PullRequestReader"
         ).run()
+        guard result.status == 0 else {
+            throw PullRequestError.ghFailed(repository: target.slug, status: result.status, message: Self.firstLine(of: result.standardError))
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let entries = try decoder.decode([Entry].self, from: result.standardOutput)
+        let entries: [Entry]
+        do {
+            entries = try decoder.decode([Entry].self, from: result.standardOutput)
+        } catch {
+            throw PullRequestError.malformedOutput(repository: target.slug)
+        }
 
         var newest: [String: Entry] = [:]
         for entry in entries where owners.contains(entry.headRepositoryOwner?.login.lowercased() ?? "") {
@@ -111,6 +135,15 @@ public struct PullRequestReader {
             newest[entry.headRefName] = entry
         }
         return newest.mapValues(\.info)
+    }
+
+    /// The first line gh printed that says anything. gh doesn't print tokens, but should a message quote one,
+    /// it must not reach a tooltip: GitHub's token prefixes are hidden.
+    private static func firstLine(of output: String) -> String {
+        let line = output.split(whereSeparator: \.isNewline).lazy
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty } ?? "no message"
+        return line.replacingOccurrences(of: "(gh[oprsu]_|github_pat_)[A-Za-z0-9_]+", with: "[token]", options: .regularExpression)
     }
 
     /// One pull request as `gh pr list --json` prints it.
