@@ -45,6 +45,7 @@ public struct RepositoryInspector {
             branches: branches,
             stashes: stashes,
             remoteWebURL: config.origin.flatMap(webURL(from:)),
+            upstreamWebURL: config.upstream.flatMap(webURL(from:)),
             lastActivity: lastActivity,
             hasRemote: hasRemote,
             baseBranch: base?.name,
@@ -171,9 +172,11 @@ public struct RepositoryInspector {
         try config(in: worktreeURL).filtersOff
     }
 
-    /// What inspect reads from config, in one call: the filters to turn off, the remotes, origin's URL as
-    /// git remote get-url gives it, and whether core.bare may make the repository bare.
-    private func config(in worktreeURL: URL) throws -> (filtersOff: [(key: String, value: String)], remotes: Set<String>, origin: String?, mayBeBare: Bool) {
+    /// What inspect reads from config, in one call: the filters to turn off, the remotes, origin's and upstream's
+    /// URLs as git remote get-url gives them, and whether core.bare may make the repository bare.
+    private typealias Config = (filtersOff: [(key: String, value: String)], remotes: Set<String>, origin: String?, upstream: String?, mayBeBare: Bool)
+
+    private func config(in worktreeURL: URL) throws -> Config {
         // "<scope>\0<key>\n<value>\0" for each entry; a key set with no value has no newline.
         let output = try git.optionalOutput(in: worktreeURL, [
             "config", "-z", "--show-scope", "--get-regexp", #"^(filter\..*\.(clean|smudge|process|required)|remote\..+\..+|url\..+\.insteadof|core\.bare)$"#
@@ -182,6 +185,7 @@ public struct RepositoryInspector {
         var drivers: Set<String> = []
         var remotes: Set<String> = []
         var origin: String?
+        var upstream: String?
         var rewrites: [(base: String, prefix: String)] = []
         var mayBeBare = false
         for index in stride(from: 0, to: tokens.count - 1, by: 2) {
@@ -195,6 +199,7 @@ public struct RepositoryInspector {
             } else if key.hasPrefix("remote.") {
                 remotes.insert(subsection)
                 if key == "remote.origin.url", origin == nil { origin = value }
+                if key == "remote.upstream.url", upstream == nil { upstream = value }
             } else if key.hasPrefix("url.") {
                 rewrites.append((subsection, value ?? ""))
             } else {
@@ -202,14 +207,15 @@ public struct RepositoryInspector {
             }
         }
         // url.<base>.insteadOf: the longest prefix that matches is replaced by its base; the first of equals wins.
-        if let url = origin, let rewrite = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) {
-            origin = rewrite.base + url.dropFirst(rewrite.prefix.count)
+        func rewritten(_ url: String?) -> String? {
+            guard let url, let rewrite = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) else { return url }
+            return rewrite.base + url.dropFirst(rewrite.prefix.count)
         }
         let filtersOff = drivers.sorted().flatMap { driver in
             ["clean", "smudge", "process"].map { (key: "filter.\(driver).\($0)", value: "") }
                 + [(key: "filter.\(driver).required", value: "false")]
         }
-        return (filtersOff, remotes, origin, mayBeBare)
+        return (filtersOff, remotes, rewritten(origin), rewritten(upstream), mayBeBare)
     }
 
     /// Uncommitted files of one worktree; untracked files have status "?".
@@ -415,7 +421,7 @@ public struct RepositoryInspector {
     /// The main worktree on a branch with no linked worktrees is all `worktree list` would print, so it is
     /// put together here, as git does: the real path of .git, less "/.git". Anything else asks git.
     private func worktreeEntries(
-        in repositoryURL: URL, head: (name: String, commit: String)?, config: (filtersOff: [(key: String, value: String)], remotes: Set<String>, origin: String?, mayBeBare: Bool)
+        in repositoryURL: URL, head: (name: String, commit: String)?, config: Config
     ) throws -> [(path: URL, head: String?, branch: String?, isBare: Bool)] {
         let gitURL = repositoryURL.appendingPathComponent(".git")
         var isDirectory: ObjCBool = false

@@ -14,9 +14,7 @@ public struct GitHubRepository: Hashable, Sendable {
     public init?(webURL: URL) {
         let parts = webURL.path.split(separator: "/").map(String.init)
         guard webURL.host?.lowercased() == "github.com", parts.count == 2 else { return nil }
-        let name = parts[1].hasSuffix(".git") ? String(parts[1].dropLast(4)) : parts[1]
-        guard !name.isEmpty else { return nil }
-        self.init(owner: parts[0], name: name)
+        self.init(owner: parts[0], name: parts[1])
     }
 
     /// "owner/name".
