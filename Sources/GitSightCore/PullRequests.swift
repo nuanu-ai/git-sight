@@ -153,10 +153,15 @@ public struct PullRequestReader {
         }
 
         /// A check run has a status and, once it completes, a conclusion; a commit status has only a state.
+        /// A check run is named by its workflow and job, a commit status by its context.
         struct Check: Decodable {
             let status: String?
             let conclusion: String?
             let state: String?
+            let workflowName: String?
+            let name: String?
+            let context: String?
+            let startedAt: String?
         }
 
         let number: Int
@@ -188,7 +193,12 @@ public struct PullRequestReader {
 
         /// One failure fails them all, whatever is still running; then one still running keeps them running.
         private static func checks(_ rollup: [Check]) -> PullRequestInfo.Checks {
-            let results = rollup.map { check -> PullRequestInfo.Checks in
+            // The rollup keeps the runs a re-run replaced; only each job's latest counts, as gh pr checks does.
+            // Times all come in one ISO 8601 form, so they sort as text.
+            let latest = Dictionary(rollup.map { ("\($0.workflowName ?? "")\u{1F}\($0.name ?? $0.context ?? "")", $0) }) { old, new in
+                (new.startedAt ?? "") >= (old.startedAt ?? "") ? new : old
+            }
+            let results = latest.values.map { check -> PullRequestInfo.Checks in
                 let outcome = (check.conclusion ?? "").isEmpty ? check.state ?? "" : check.conclusion ?? ""
                 if failed.contains(outcome) { return .failing }
                 // A check run that hasn't completed has no conclusion yet.
