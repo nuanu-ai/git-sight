@@ -55,6 +55,7 @@ open Artifacts/GitSight.app
 ```sh
 swift run GitSightTests                 # integration tests against real git repositories
 python3 Scripts/make_demo_workspace.py  # a folder of made-up repositories, one per verdict
+python3 Scripts/generate_icon.py && iconutil -c icns Artifacts/AppIcon.iconset -o Resources/AppIcon.icns  # redraw the icon; needs Pillow
 sh Scripts/render_window.sh window.png .build/DemoWorkspace search-api unmerged 1360 860 light
 ```
 
