@@ -10,8 +10,25 @@ public struct GitHubRepository: Hashable, Sendable {
         self.name = name
     }
 
+    /// The repository a page on github.com belongs to, e.g. https://github.com/owner/name; nil for any other site or page.
+    public init?(webURL: URL) {
+        let parts = webURL.path.split(separator: "/").map(String.init)
+        guard webURL.host?.lowercased() == "github.com", parts.count == 2 else { return nil }
+        let name = parts[1].hasSuffix(".git") ? String(parts[1].dropLast(4)) : parts[1]
+        guard !name.isEmpty else { return nil }
+        self.init(owner: parts[0], name: name)
+    }
+
     /// "owner/name".
     public var slug: String { "\(owner)/\(name)" }
+}
+
+extension RepositorySnapshot {
+    /// Where this repository's branches are proposed: upstream when it is on GitHub, since a fork's pull requests
+    /// are opened there, else origin when it is on GitHub. Nil for a repository on any other server.
+    public var pullRequestRepository: GitHubRepository? {
+        upstreamWebURL.flatMap(GitHubRepository.init(webURL:)) ?? remoteWebURL.flatMap(GitHubRepository.init(webURL:))
+    }
 }
 
 /// A branch's pull request on GitHub, as far as the list needs it.
@@ -44,13 +61,105 @@ public struct PullRequestInfo: Equatable, Sendable {
 public struct PullRequestReader {
     private let gh: String?
 
-    /// `gh` is the path of the program to run.
+    /// `gh` is the path of the program to run; nil looks where Homebrew installs it, then in PATH.
     public init(gh: String? = nil) {
         self.gh = gh
     }
 
-    /// The newest pull request of each branch, by the branch's name.
+    /// Where gh is: Homebrew's folders first, since an app opened from the Finder gets a PATH without them.
+    static func locateGH(environment: [String: String] = ProcessInfo.processInfo.environment) -> String? {
+        // Only absolute folders: an empty or relative PATH entry would run whatever gh is in the current folder.
+        let path = (environment["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map { "\($0)/gh" }
+        return (["/opt/homebrew/bin/gh", "/usr/local/bin/gh"] + path).first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// The newest pull request of each branch, by the branch's name, in one call to gh per repository.
+    /// Only pull requests from the queried repository's owner, or from origin's owner when origin is a fork,
+    /// count: a stranger's fork may have a branch with the same name. A repository that isn't on GitHub has none.
     public func pullRequests(for repository: RepositorySnapshot) throws -> [String: PullRequestInfo] {
-        [:]
+        guard let target = repository.pullRequestRepository else { return [:] }
+        let owners = Set([target, repository.remoteWebURL.flatMap(GitHubRepository.init(webURL:))].compactMap { $0?.owner.lowercased() })
+        let executable = gh ?? Self.locateGH() ?? "gh"
+        // gh must not wait for an answer nobody can give, nor color its output or check for updates.
+        let environment = ProcessInfo.processInfo.environment.merging([
+            "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "GH_NO_UPDATE_NOTIFIER": "1"
+        ]) { _, new in new }
+        let arguments = [
+            "pr", "list", "-R", target.slug, "--state", "all", "--limit", "200",
+            "--json", "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,statusCheckRollup,reviewDecision"
+        ]
+        let result = try ProcessRunner(
+            executable: executable,
+            arguments: arguments,
+            environment: environment,
+            timeoutSeconds: 30,
+            label: "gh pr list -R \(target.slug)",
+            errorDomain: "GitSight.PullRequestReader"
+        ).run()
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let entries = try decoder.decode([Entry].self, from: result.standardOutput)
+
+        var newest: [String: Entry] = [:]
+        for entry in entries where owners.contains(entry.headRepositoryOwner?.login.lowercased() ?? "") {
+            if let current = newest[entry.headRefName], (current.updatedAt, current.number) > (entry.updatedAt, entry.number) { continue }
+            newest[entry.headRefName] = entry
+        }
+        return newest.mapValues(\.info)
+    }
+
+    /// One pull request as `gh pr list --json` prints it.
+    private struct Entry: Decodable {
+        struct Owner: Decodable {
+            let login: String
+        }
+
+        /// A check run has a status and, once it completes, a conclusion; a commit status has only a state.
+        struct Check: Decodable {
+            let status: String?
+            let conclusion: String?
+            let state: String?
+        }
+
+        let number: Int
+        let title: String
+        let state: String
+        let isDraft: Bool
+        let url: URL
+        let headRefName: String
+        /// Missing when the fork the pull request came from was deleted.
+        let headRepositoryOwner: Owner?
+        let updatedAt: Date
+        let statusCheckRollup: [Check]?
+        let reviewDecision: String?
+
+        var info: PullRequestInfo {
+            PullRequestInfo(
+                number: number,
+                title: title,
+                state: state == "MERGED" ? .merged : state == "OPEN" ? (isDraft ? .draft : .open) : .closed,
+                checks: Self.checks(statusCheckRollup ?? []),
+                review: reviewDecision == "APPROVED" ? .approved : reviewDecision == "CHANGES_REQUESTED" ? .changesRequested : .none,
+                url: url,
+                updatedAt: updatedAt
+            )
+        }
+
+        private static let failed: Set = ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"]
+        private static let waiting: Set = ["PENDING", "EXPECTED", "QUEUED", "IN_PROGRESS", "WAITING", "REQUESTED"]
+
+        /// One failure fails them all, whatever is still running; then one still running keeps them running.
+        private static func checks(_ rollup: [Check]) -> PullRequestInfo.Checks {
+            let results = rollup.map { check -> PullRequestInfo.Checks in
+                let outcome = (check.conclusion ?? "").isEmpty ? check.state ?? "" : check.conclusion ?? ""
+                if failed.contains(outcome) { return .failing }
+                // A check run that hasn't completed has no conclusion yet.
+                if let status = check.status, !status.isEmpty, status != "COMPLETED" { return .running }
+                return waiting.contains(outcome) ? .running : .passing
+            }
+            if results.contains(.failing) { return .failing }
+            if results.contains(.running) { return .running }
+            return results.isEmpty ? .none : .passing
+        }
     }
 }
