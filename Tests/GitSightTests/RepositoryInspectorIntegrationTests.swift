@@ -159,7 +159,10 @@ enum RepositoryInspectorIntegrationTests {
             ("a dropped watcher stops reporting", RepositoryWatcherIntegrationTests.testDroppedWatcherStopsReporting),
             ("stashes know their branch and commit", WorkPlaceIntegrationTests.testStashesKnowTheirBranchAndCommit),
             ("work is listed where it sits", WorkPlaceIntegrationTests.testWorkIsListedWhereItSits),
-            ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs)
+            ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs),
+            ("each branch gets its newest pull request", PullRequestIntegrationTests.testEachBranchGetsItsNewestPullRequest),
+            ("checks roll up failing over running over passing", PullRequestIntegrationTests.testChecksRollUpFailingOverRunningOverPassing),
+            ("pull request state and review are reported", PullRequestIntegrationTests.testStateAndReviewAreReported)
         ] {
             await run(name: name, test, failures: &failures)
         }

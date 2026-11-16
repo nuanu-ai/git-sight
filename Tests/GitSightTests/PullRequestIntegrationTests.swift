@@ -1,0 +1,193 @@
+import Foundation
+import GitSightCore
+
+/// Pull requests come from the GitHub CLI. These tests put a stand-in for gh in its place: a script that
+/// writes down the arguments it was given and prints an answer in gh's own JSON.
+enum PullRequestIntegrationTests {
+    /// Each branch shows its newest pull request: the last updated, and of two updated together, the later one.
+    /// Only pull requests from the repository's owner or from origin's, the fork, count: a stranger's fork
+    /// may have a branch with the same name. GitHub logins ignore case.
+    static func testEachBranchGetsItsNewestPullRequest() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gh = try fakeGH(in: root, answer: list([
+            entry(12, branch: "feature/a", state: "CLOSED", updated: "2026-11-05T09:00:00Z"),
+            entry(10, branch: "feature/a", updated: "2026-11-01T09:00:00Z"),
+            entry(11, branch: "feature/b", updated: "2026-11-03T09:00:00Z"),
+            entry(13, branch: "feature/b", updated: "2026-11-03T09:00:00Z"),
+            entry(20, branch: "main", owner: "stranger", updated: "2026-11-06T09:00:00Z"),
+            entry(21, branch: "fix/c", owner: "me", updated: "2026-11-02T09:00:00Z", title: "Fix the lookup")
+        ]))
+
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+
+        try expectEqual(pulls.mapValues(\.number), ["feature/a": 12, "feature/b": 13, "fix/c": 21], "each branch maps to its newest pull request from the repository or the fork")
+        try expectEqual(pulls["fix/c"], PullRequestInfo(
+            number: 21,
+            title: "Fix the lookup",
+            state: .open,
+            checks: .none,
+            review: .none,
+            url: URL(string: "https://github.com/acme/widgets/pull/21")!,
+            updatedAt: date("2026-11-02T09:00:00Z")
+        ), "a pull request keeps its title, link and last update")
+    }
+
+    /// One failed check fails the pull request, whatever else is still running; one still running keeps it running.
+    /// Check runs report a status and a conclusion, commit statuses a state.
+    static func testChecksRollUpFailingOverRunningOverPassing() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let rollups: [(String, [String], PullRequestInfo.Checks)] = [
+            ("green", [checkRun("COMPLETED", "SUCCESS"), checkRun("COMPLETED", "SKIPPED"), status("SUCCESS")], .passing),
+            ("building", [checkRun("COMPLETED", "SUCCESS"), checkRun("IN_PROGRESS")], .running),
+            ("queued", [checkRun("QUEUED")], .running),
+            ("waiting-on-status", [checkRun("COMPLETED", "SUCCESS"), status("PENDING")], .running),
+            ("expected", [status("EXPECTED")], .running),
+            ("broken-while-building", [checkRun("IN_PROGRESS"), checkRun("COMPLETED", "FAILURE"), checkRun("COMPLETED", "SUCCESS")], .failing),
+            ("status-error", [status("PENDING"), status("ERROR")], .failing),
+            ("timed-out", [checkRun("COMPLETED", "TIMED_OUT")], .failing),
+            ("cancelled", [checkRun("COMPLETED", "CANCELLED")], .failing),
+            ("needs-action", [checkRun("QUEUED"), checkRun("COMPLETED", "ACTION_REQUIRED")], .failing),
+            ("no-checks", [], .none)
+        ]
+        let gh = try fakeGH(in: root, answer: list(rollups.enumerated().map { index, rollup in
+            entry(index + 1, branch: rollup.0, checks: rollup.1)
+        }))
+
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+
+        try expectEqual(
+            pulls.mapValues(\.checks),
+            Dictionary(uniqueKeysWithValues: rollups.map { ($0.0, $0.2) }),
+            "failing beats running beats passing, and no checks is none"
+        )
+    }
+
+    /// Open, draft, merged and closed pull requests all show, with the review's decision. gh lists only
+    /// open ones unless asked for all, so the stand-in answers like that too.
+    static func testStateAndReviewAreReported() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ready = entry(1, branch: "ready", review: "APPROVED")
+        let draft = entry(2, branch: "wip", draft: true)
+        let shipped = entry(3, branch: "shipped", state: "MERGED", review: "APPROVED")
+        let rejected = entry(4, branch: "rejected", state: "CLOSED", review: "CHANGES_REQUESTED")
+        let waiting = entry(5, branch: "waiting", review: "REVIEW_REQUIRED")
+        let reworking = entry(6, branch: "reworking", review: "CHANGES_REQUESTED")
+        let gh = try fakeGH(
+            in: root,
+            answer: list([ready, draft, shipped, rejected, waiting, reworking]),
+            openAnswer: list([ready, draft, waiting, reworking])
+        )
+
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+
+        try expectEqual(pulls.mapValues(\.state), [
+            "ready": .open, "wip": .draft, "shipped": .merged, "rejected": .closed, "waiting": .open, "reworking": .open
+        ], "every state is read, merged and closed included")
+        try expectEqual(pulls.mapValues(\.review), [
+            "ready": .approved, "wip": .none, "shipped": .approved, "rejected": .changesRequested, "waiting": .none, "reworking": .changesRequested
+        ], "the review decision is read")
+    }
+
+    // MARK: - Helpers
+
+    static func makeRoot() throws -> URL {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return root
+    }
+
+    /// A fork: origin is the user's copy, upstream the repository pull requests go to.
+    static func fork(at root: URL) -> RepositorySnapshot {
+        RepositorySnapshot(
+            dirtyFileCount: 0,
+            path: root,
+            name: "widgets",
+            remoteWebURL: URL(string: "https://github.com/Me/widgets"),
+            upstreamWebURL: URL(string: "https://github.com/acme/widgets")
+        )
+    }
+
+    struct FakeGH {
+        let path: String
+        let argumentsURL: URL
+
+        /// What gh was called with, or nil if it was never called.
+        func arguments() -> [String]? {
+            (try? String(contentsOf: argumentsURL, encoding: .utf8)).map { $0.split(separator: "\n", omittingEmptySubsequences: false).dropLast().map(String.init) }
+        }
+    }
+
+    /// A gh that writes its arguments down, prints `answer` when asked for every state and `openAnswer` otherwise,
+    /// prints `errorOutput` to stderr, and exits with `status`.
+    static func fakeGH(in root: URL, answer: String, openAnswer: String? = nil, errorOutput: String = "", status: Int32 = 0) throws -> FakeGH {
+        let all = root.appendingPathComponent("gh-all.json")
+        let open = root.appendingPathComponent("gh-open.json")
+        let stderr = root.appendingPathComponent("gh-stderr")
+        let arguments = root.appendingPathComponent("gh-arguments")
+        let script = root.appendingPathComponent("gh")
+        try answer.write(to: all, atomically: true, encoding: .utf8)
+        try (openAnswer ?? answer).write(to: open, atomically: true, encoding: .utf8)
+        try errorOutput.write(to: stderr, atomically: true, encoding: .utf8)
+        try """
+        #!/bin/sh
+        printf '%s\\n' "$@" > '\(arguments.path)'
+        answer='\(open.path)'
+        case " $* " in *" --state all "*) answer='\(all.path)' ;; esac
+        cat "$answer"
+        cat '\(stderr.path)' >&2
+        exit \(status)
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return FakeGH(path: script.path, argumentsURL: arguments)
+    }
+
+    static func list(_ entries: [String]) -> String {
+        "[" + entries.joined(separator: ",\n") + "]"
+    }
+
+    /// One pull request as `gh pr list --json` prints it.
+    static func entry(
+        _ number: Int,
+        branch: String,
+        owner: String = "acme",
+        state: String = "OPEN",
+        draft: Bool = false,
+        updated: String = "2026-11-01T09:00:00Z",
+        checks: [String] = [],
+        review: String = "",
+        title: String = "Change"
+    ) -> String {
+        """
+        {"headRefName":"\(branch)","headRepositoryOwner":{"id":"MDQ6VXNlcjE=","login":"\(owner)"},"isDraft":\(draft),\
+        "number":\(number),"reviewDecision":"\(review)","state":"\(state)","statusCheckRollup":[\(checks.joined(separator: ","))],\
+        "title":"\(title)","updatedAt":"\(updated)","url":"https://github.com/acme/widgets/pull/\(number)"}
+        """
+    }
+
+    /// A GitHub Actions job. Its conclusion is empty until it completes.
+    static func checkRun(_ status: String, _ conclusion: String = "") -> String {
+        """
+        {"__typename":"CheckRun","completedAt":"0001-01-01T00:00:00Z","conclusion":"\(conclusion)","detailsUrl":"https://github.com/acme/widgets/actions/runs/1/job/2",\
+        "name":"test","startedAt":"2026-11-01T09:00:00Z","status":"\(status)","workflowName":"CI"}
+        """
+    }
+
+    /// A commit status, as older CI services report it.
+    static func status(_ state: String) -> String {
+        """
+        {"__typename":"StatusContext","context":"ci/legacy","startedAt":"2026-11-01T09:00:00Z","state":"\(state)","targetUrl":"https://ci.example.com/1"}
+        """
+    }
+
+    static func date(_ text: String) -> Date {
+        ISO8601DateFormatter().date(from: text)!
+    }
+}
