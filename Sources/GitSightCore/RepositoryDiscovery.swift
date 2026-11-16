@@ -63,6 +63,8 @@ public struct RepositoryDiscovery {
                 for child in (children ?? []).sorted(by: { $0.path < $1.path }) {
                     let name = child.lastPathComponent
                     guard !name.hasPrefix("."), !excludedDirectories.contains(name) else { continue }
+                    // Inactive projects sit in an archive folder right inside the chosen one. Deeper down the name means nothing.
+                    if directoryURL == rootURL, name.caseInsensitiveCompare("archive") == .orderedSame { continue }
                     do {
                         let values = try child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
                         guard values.isDirectory == true, values.isSymbolicLink != true else { continue }
