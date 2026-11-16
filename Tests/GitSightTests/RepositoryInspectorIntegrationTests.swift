@@ -58,6 +58,11 @@ enum RepositoryInspectorIntegrationTests {
             failures: &failures
         )
         await run(
+            name: "archive at the top of the folder is skipped",
+            RepositoryDiscoveryIntegrationTests.testArchiveAtTheTopOfTheFolderIsSkipped,
+            failures: &failures
+        )
+        await run(
             name: "broken repository does not cancel scan",
             RepositoryScannerIntegrationTests.testBrokenRepositoryDoesNotCancelScan,
             failures: &failures

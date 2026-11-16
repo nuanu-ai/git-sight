@@ -92,4 +92,30 @@ enum RepositoryDiscoveryIntegrationTests {
         try expectEqual(progressUpdates.last?.discoveredRepositories, 3, "discovery progress reports every repository found")
         try expectEqual(progressUpdates.contains { $0.scannedDirectories > 0 }, true, "discovery reports visited directories")
     }
+
+    static func testArchiveAtTheTopOfTheFolderIsSkipped() throws {
+        let fileManager = FileManager.default
+        // The volume is usually case-insensitive, so each spelling gets a folder of its own.
+        for archiveName in ["archive", "Archive"] {
+            let rootURL = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+            defer { try? fileManager.removeItem(at: rootURL) }
+            for relativePath in ["\(archiveName)/old", "team/archive/current", "active"] {
+                let repositoryURL = rootURL.appendingPathComponent(relativePath, isDirectory: true)
+                try fileManager.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+                try runGit(in: repositoryURL, ["init"])
+            }
+
+            let found = try RepositoryDiscovery().repositories(under: rootURL)
+                .map { $0.path.replacingOccurrences(of: rootURL.path + "/", with: "") }
+            try expectEqual(
+                found,
+                ["active", "team/archive/current"],
+                "\(archiveName)/ right in the chosen folder is skipped, an archive folder deeper down is still searched"
+            )
+        }
+    }
 }
