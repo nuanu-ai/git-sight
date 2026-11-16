@@ -355,7 +355,7 @@ final class WorkspaceModel {
     func select(_ place: WorkPlace, piece: WorkPiece? = nil) {
         selectedPlaceID = place.id
         let target = piece ?? place.pieces.first { $0.kind == .uncommitted || $0.kind == .stash }
-        let row = target.flatMap { row(for: $0, in: place) } ?? tipRow(of: place)
+        let row = target.flatMap { self.row(for: $0, in: place) } ?? tipRow(of: place)
         closeDiff()
         // A place with nothing of its own on the graph is scrolled to, not opened.
         if let row, target != nil {
