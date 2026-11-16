@@ -34,7 +34,8 @@ enum PullRequestIntegrationTests {
     }
 
     /// One failed check fails the pull request, whatever else is still running; one still running keeps it running.
-    /// Check runs report a status and a conclusion, commit statuses a state.
+    /// Check runs report a status and a conclusion, commit statuses a state. A job run again counts by its latest
+    /// run, as GitHub shows it: the list keeps the runs it replaced. Jobs of the same name in two workflows are two jobs.
     static func testChecksRollUpFailingOverRunningOverPassing() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -49,6 +50,22 @@ enum PullRequestIntegrationTests {
             ("timed-out", [checkRun("COMPLETED", "TIMED_OUT")], .failing),
             ("cancelled", [checkRun("COMPLETED", "CANCELLED")], .failing),
             ("needs-action", [checkRun("QUEUED"), checkRun("COMPLETED", "ACTION_REQUIRED")], .failing),
+            ("rerun-passed", [
+                checkRun("COMPLETED", "SUCCESS", name: "test", started: "2026-11-01T10:00:00Z"),
+                checkRun("COMPLETED", "FAILURE", name: "test", started: "2026-11-01T09:00:00Z")
+            ], .passing),
+            ("rerun-running", [
+                checkRun("COMPLETED", "FAILURE", name: "test", started: "2026-11-01T09:00:00Z"),
+                checkRun("IN_PROGRESS", name: "test", started: "2026-11-01T10:00:00Z")
+            ], .running),
+            ("status-recovered", [
+                status("FAILURE", context: "ci/legacy", started: "2026-11-01T09:00:00Z"),
+                status("SUCCESS", context: "ci/legacy", started: "2026-11-01T10:00:00Z")
+            ], .passing),
+            ("same-job-two-workflows", [
+                checkRun("COMPLETED", "FAILURE", name: "test", workflow: "CI", started: "2026-11-01T09:00:00Z"),
+                checkRun("COMPLETED", "SUCCESS", name: "test", workflow: "Nightly", started: "2026-11-01T10:00:00Z")
+            ], .failing),
             ("no-checks", [], .none)
         ]
         let gh = try fakeGH(in: root, answer: list(rollups.enumerated().map { index, rollup in
@@ -60,7 +77,7 @@ enum PullRequestIntegrationTests {
         try expectEqual(
             pulls.mapValues(\.checks),
             Dictionary(uniqueKeysWithValues: rollups.map { ($0.0, $0.2) }),
-            "failing beats running beats passing, and no checks is none"
+            "failing beats running beats passing, a job counts by its latest run, and no checks is none"
         )
     }
 
@@ -283,18 +300,18 @@ enum PullRequestIntegrationTests {
         """
     }
 
-    /// A GitHub Actions job. Its conclusion is empty until it completes.
-    static func checkRun(_ status: String, _ conclusion: String = "") -> String {
+    /// A GitHub Actions job. Its conclusion is empty until it completes. Without a name it is a job of its own.
+    static func checkRun(_ status: String, _ conclusion: String = "", name: String? = nil, workflow: String = "CI", started: String = "2026-11-01T09:00:00Z") -> String {
         """
         {"__typename":"CheckRun","completedAt":"0001-01-01T00:00:00Z","conclusion":"\(conclusion)","detailsUrl":"https://github.com/acme/widgets/actions/runs/1/job/2",\
-        "name":"test","startedAt":"2026-11-01T09:00:00Z","status":"\(status)","workflowName":"CI"}
+        "name":"\(name ?? UUID().uuidString)","startedAt":"\(started)","status":"\(status)","workflowName":"\(workflow)"}
         """
     }
 
-    /// A commit status, as older CI services report it.
-    static func status(_ state: String) -> String {
+    /// A commit status, as older CI services report it. Without a context it is a status of its own.
+    static func status(_ state: String, context: String? = nil, started: String = "2026-11-01T09:00:00Z") -> String {
         """
-        {"__typename":"StatusContext","context":"ci/legacy","startedAt":"2026-11-01T09:00:00Z","state":"\(state)","targetUrl":"https://ci.example.com/1"}
+        {"__typename":"StatusContext","context":"\(context ?? UUID().uuidString)","startedAt":"\(started)","state":"\(state)","targetUrl":"https://ci.example.com/1"}
         """
     }
 
