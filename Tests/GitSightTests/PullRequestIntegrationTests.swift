@@ -91,6 +91,49 @@ enum PullRequestIntegrationTests {
         ], "the review decision is read")
     }
 
+    /// gh is asked about the repository branches are proposed to: upstream when it is on GitHub, as in a fork,
+    /// else origin. Remote URLs count as git reads them, url.<base>.insteadOf rewrites included. A repository
+    /// on any other server has no pull requests, and gh is not started for it.
+    static func testPullRequestsAreAskedOfUpstreamElseOrigin() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gh = try fakeGH(in: root, answer: "[]")
+        let cases: [(name: String, remotes: [(String, String)], config: [(String, String)], asked: String?)] = [
+            ("fork", [("origin", "git@github.com:me/widgets.git"), ("upstream", "https://github.com/acme/widgets.git")], [], "acme/widgets"),
+            ("over-ssh", [("origin", "ssh://git@github.com/me/tool.git")], [], "me/tool"),
+            ("with-credentials", [("origin", "https://me:secret@github.com/me/site")], [], "me/site"),
+            ("rewritten", [("origin", "git@github.com:me/dots.git"), ("upstream", "gh:acme/dots")], [("url.git@github.com:.insteadOf", "gh:")], "acme/dots"),
+            ("upstream-elsewhere", [("origin", "https://github.com/me/lib"), ("upstream", "git@gitlab.com:acme/lib.git")], [], "me/lib"),
+            ("gitlab", [("origin", "git@gitlab.com:me/app.git")], [], nil),
+            ("enterprise", [("origin", "https://github.example.com/me/app")], [], nil),
+            ("no-remote", [], [], nil)
+        ]
+        for example in cases {
+            let repositoryURL = root.appendingPathComponent(example.name, isDirectory: true)
+            try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+            try runGit(in: repositoryURL, ["init", "-b", "main"])
+            for (name, url) in example.remotes {
+                try runGit(in: repositoryURL, ["remote", "add", name, url])
+            }
+            for (key, value) in example.config {
+                try runGit(in: repositoryURL, ["config", key, value])
+            }
+            try? FileManager.default.removeItem(at: gh.argumentsURL)
+
+            let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+            let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: snapshot)
+
+            let arguments = gh.arguments()
+            let asked = arguments.flatMap { list in list.firstIndex(of: "-R").map { list[$0 + 1] } }
+            try expectEqual(asked, example.asked, "\(example.name): gh is asked about the repository pull requests go to")
+            if example.asked == nil {
+                try expectEqual(arguments == nil, true, "\(example.name): gh is not started for a repository that isn't on GitHub")
+                try expectEqual(snapshot.pullRequestRepository, nil, "\(example.name): the repository has no place for pull requests")
+            }
+            try expectEqual(pulls.isEmpty, true, "\(example.name): an empty list is no pull requests")
+        }
+    }
+
     // MARK: - Helpers
 
     static func makeRoot() throws -> URL {
