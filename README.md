@@ -34,12 +34,13 @@ Repositories are sorted by weight: size × age × risk. Size is files for uncomm
 - **The graph.** All branches, remote branches, tags and worktrees, drawn the way VS Code draws it. Uncommitted files and stashes get rows of their own above the commit they sit on. Commits the server lacks sit on an orange band.
 - **Live.** An FSEvents watcher rereads only the repository that changed. Edits, commits and stashes show up within a second, and repositories touched in the last 15 minutes move up under "Live now".
 - **Files and diffs.** Click a row in the graph and its files open under it. Click a file and its diff opens below.
-- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do. It always asks the agent to wait for your go-ahead before deleting anything.
+- **Pull requests.** A branch with a pull request on GitHub shows its number, whether it is open, a draft, merged or closed, how its checks went and what review decided. Click it to open the pull request. A fork asks its `upstream` remote, a clone `origin`. They are read with the [GitHub CLI](https://cli.github.com), which has to be installed and logged in (`brew install gh`, `gh auth login`): with a scan, at most every four minutes, and on ⇧⌘R.
+- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do, with the branch's pull request. It always asks the agent to wait for your go-ahead before deleting anything.
 - **Readable.** ⌘+ and ⌘− scale all text, the graph included.
 
 ## Read-only, and it means it
 
-Every git call runs with `--no-optional-locks`, hooks pointed at `/dev/null`, fsmonitor and signature checks off, and `GIT_*` variables stripped from the environment. Filter drivers from a repository's own config are switched off; diffs go through plumbing with `--no-ext-diff --no-textconv`, so the index is never rewritten. Squash merges are found by comparing files, not by test-merging, which would write objects. A repository's config cannot make git-sight run a program. Integration tests plant hooks, fsmonitor daemons, signing programs, filters and diff drivers, and check that none of them fire and the index stays as it was.
+Every git call runs with `--no-optional-locks`, hooks pointed at `/dev/null`, fsmonitor and signature checks off, and `GIT_*` variables stripped from the environment. Filter drivers from a repository's own config are switched off; diffs go through plumbing with `--no-ext-diff --no-textconv`, so the index is never rewritten. Squash merges are found by comparing files, not by test-merging, which would write objects. A repository's config cannot make git-sight run a program. Pull requests come from `gh pr list`, which only reads from GitHub. Integration tests plant hooks, fsmonitor daemons, signing programs, filters and diff drivers, and check that none of them fire and the index stays as it was.
 
 ## Build
 
@@ -57,6 +58,7 @@ swift run GitSightTests                 # integration tests against real git rep
 python3 Scripts/make_demo_workspace.py  # a folder of made-up repositories, one per verdict
 python3 Scripts/generate_icon.py && iconutil -c icns Artifacts/AppIcon.iconset -o Resources/AppIcon.icns  # redraw the icon; needs Pillow
 sh Scripts/render_window.sh window.png .build/DemoWorkspace search-api unmerged 1360 860 light
+sh Scripts/render_window.sh prs.png .build/DemoWorkspace search-api unmerged 1360 860 dark prs  # the repository alone, with made-up pull requests
 ```
 
 `swift test` needs Xcode, so the tests are a plain executable. Every test lands red first, then green with the mutants it killed named in the commit. See [CONTRIBUTING.md](CONTRIBUTING.md).

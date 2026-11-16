@@ -6,16 +6,18 @@ import SwiftUI
 struct RepositoryView: View {
     @Bindable var model: WorkspaceModel
     let repository: RepositorySnapshot
+    /// Each branch's pull request, by branch name.
+    let pullRequests: [String: PullRequestInfo]
 
     /// The list's width, kept across launches; HSplitView forgets where its divider was.
     @AppStorage("placeListWidth") private var listWidth = 360.0
 
     var body: some View {
         HStack(spacing: 0) {
-            PlaceList(model: model, repository: repository)
+            PlaceList(model: model, repository: repository, pullRequests: pullRequests)
                 .frame(width: listWidth)
             ColumnDivider(width: $listWidth)
-            GraphPane(model: model, repository: repository)
+            GraphPane(model: model, repository: repository, pullRequests: pullRequests)
                 .frame(minWidth: 420, maxWidth: .infinity)
         }
         .coordinateSpace(name: ColumnDivider.space)
@@ -50,6 +52,7 @@ private struct ColumnDivider: View {
 private struct PlaceList: View {
     @Bindable var model: WorkspaceModel
     let repository: RepositorySnapshot
+    let pullRequests: [String: PullRequestInfo]
     @AppStorage("showsLeftovers") private var showsLeftovers = false
     @FocusState private var isFocused: Bool
 
@@ -68,7 +71,7 @@ private struct PlaceList: View {
                     head(now: now)
                     section("Worktrees", systemImage: "folder", count: sections.worktrees.count) {
                         ForEach(sections.worktrees, id: \.id) { place in
-                            PlaceRow(model: model, repository: repository, place: place, now: now)
+                            PlaceRow(model: model, repository: repository, place: place, now: now, pullRequest: place.pullRequest(in: pullRequests))
                         }
                     }
                     if !sections.branches.isEmpty {
@@ -81,7 +84,7 @@ private struct PlaceList: View {
                     if !sections.deleted.isEmpty {
                         section("Stashes from deleted branches", systemImage: "tray", count: sections.deleted.count) {
                             ForEach(sections.deleted, id: \.id) { place in
-                                PlaceRow(model: model, repository: repository, place: place, now: now)
+                                PlaceRow(model: model, repository: repository, place: place, now: now, pullRequest: nil)
                             }
                         }
                     }
@@ -275,7 +278,7 @@ private struct PlaceList: View {
             }
             if group != .leftover || showsLeftovers {
                 ForEach(places, id: \.id) { place in
-                    PlaceRow(model: model, repository: repository, place: place, now: now)
+                    PlaceRow(model: model, repository: repository, place: place, now: now, pullRequest: place.pullRequest(in: pullRequests))
                 }
             }
         }
@@ -296,6 +299,7 @@ private struct PlaceRow: View {
     let repository: RepositorySnapshot
     let place: WorkPlace
     let now: Date
+    let pullRequest: PullRequestInfo?
 
     var body: some View {
         let selected = model.selectedPlaceID == place.id
@@ -380,6 +384,7 @@ private struct PlaceRow: View {
                     .truncationMode(.middle)
                     .layoutPriority(1)
                 branchChips
+                if let pullRequest { PRBadge(pullRequest: pullRequest) }
             }
         }
     }
@@ -402,6 +407,7 @@ private struct PlaceRow: View {
                     .monospaced()
             }
             branchChips
+            if let pullRequest { PRBadge(pullRequest: pullRequest) }
         }
     }
 
@@ -454,6 +460,83 @@ private struct WorkChip: View {
     }
 }
 
+/// A branch's pull request: a mark for its state and its number, then, while it is open, a mark for its checks
+/// and one for its review when there is one. Where the row is too narrow, the name keeps the room and the badge
+/// drops to its number and checks. A click opens it in the browser.
+private struct PRBadge: View {
+    let pullRequest: PullRequestInfo
+    var role: TextRole = .label
+
+    var body: some View {
+        Button {
+            NSWorkspace.shared.open(pullRequest.url)
+        } label: {
+            ViewThatFits(in: .horizontal) {
+                marks(full: true)
+                marks(full: false)
+            }
+            .textRole(role)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("#\(pullRequest.number) \(pullRequest.title)\n\(pullRequest.status.prefix(1).uppercased() + pullRequest.status.dropFirst()). Click to open it on GitHub.")
+        .accessibilityLabel("Pull request \(pullRequest.number), \(pullRequest.status)")
+    }
+
+    private func marks(full: Bool) -> some View {
+        HStack(spacing: 4) {
+            HStack(spacing: 2) {
+                if full {
+                    Image(systemName: stateMark.icon)
+                        .imageScale(.small)
+                }
+                Text(verbatim: "#\(pullRequest.number)")
+                    .fontWeight(.medium)
+                    .monospacedDigit()
+            }
+            .selectableTint(stateMark.color)
+            if pullRequest.isOpen, let mark = checksMark {
+                Image(systemName: mark.icon)
+                    .imageScale(.small)
+                    .selectableTint(mark.color)
+            }
+            if full, pullRequest.isOpen, let mark = reviewMark {
+                Image(systemName: mark.icon)
+                    .imageScale(.small)
+                    .selectableTint(mark.color)
+            }
+        }
+        .fixedSize()
+    }
+
+    /// GitHub's colors: green while open, gray as a draft, purple once merged, red when closed without merging.
+    private var stateMark: (icon: String, color: Color) {
+        switch pullRequest.state {
+        case .open: return ("arrow.triangle.pull", .green)
+        case .draft: return ("arrow.triangle.pull", .secondary)
+        case .merged: return ("arrow.triangle.merge", .purple)
+        case .closed: return ("xmark.circle", .red)
+        }
+    }
+
+    private var checksMark: (icon: String, color: Color)? {
+        switch pullRequest.checks {
+        case .passing: return ("checkmark.circle", .green)
+        case .running: return ("clock", .orange)
+        case .failing: return ("xmark.circle", .red)
+        case .none: return nil
+        }
+    }
+
+    private var reviewMark: (icon: String, color: Color)? {
+        switch pullRequest.review {
+        case .approved: return ("hand.thumbsup", .green)
+        case .changesRequested: return ("exclamationmark.bubble", .orange)
+        case .none: return nil
+        }
+    }
+}
+
 /// Copies a task to the clipboard; the icon turns into a checkmark for a moment, the label stays.
 /// The repository's button and the selection's look the same: they differ only in what they cover,
 /// which their place says, next to the repository's name or the branch's.
@@ -485,13 +568,14 @@ private struct CopyButton: View {
 private struct GraphPane: View {
     @Bindable var model: WorkspaceModel
     let repository: RepositorySnapshot
+    let pullRequests: [String: PullRequestInfo]
     /// The diff's share of the height under the selection; the user drags the line between them.
     @AppStorage("diffFraction") private var diffFraction = 0.6
 
     var body: some View {
         VStack(spacing: 0) {
             if let place = model.selectedPlace {
-                SelectionHeader(model: model, repository: repository, place: place)
+                SelectionHeader(model: model, repository: repository, place: place, pullRequest: place.pullRequest(in: pullRequests))
                 Divider()
             }
             // One graph whether the diff is open or not: moving it into another container would rebuild
@@ -614,6 +698,7 @@ private struct SelectionHeader: View {
     let model: WorkspaceModel
     let repository: RepositorySnapshot
     let place: WorkPlace
+    let pullRequest: PullRequestInfo?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -622,7 +707,7 @@ private struct SelectionHeader: View {
                 Spacer(minLength: 8)
                 if !place.pieces.isEmpty {
                     CopyButton(model: model, id: place.id, help: "Copy a task for an agent to sort out only this") {
-                        model.task(for: place) ?? ""
+                        model.task(for: place, pullRequest: pullRequest) ?? ""
                     }
                 }
             }
@@ -691,6 +776,9 @@ private struct SelectionHeader: View {
                     LabelPill(label: .branch(name, onServer: synced && !local, current: false), color: color, role: .primary)
                 } else if let head = place.worktree?.head {
                     LabelPill(label: .head(String(head.prefix(7))), color: color, role: .primary)
+                }
+                if let pullRequest {
+                    PRBadge(pullRequest: pullRequest, role: .primary)
                 }
             }
         }

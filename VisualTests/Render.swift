@@ -10,7 +10,7 @@ enum VisualRenderer {
     static func main() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count >= 8, let width = Int(arguments[5]), let height = Int(arguments[6]) else {
-            print("Usage: render <out.png> <folder> <repository|-> <uncommitted|unpushed|detached|stash|unmerged|leftover|-> <width> <height> <light|dark> [diff]")
+            print("Usage: render <out.png> <folder> <repository|-> <uncommitted|unpushed|detached|stash|unmerged|leftover|-> <width> <height> <light|dark> [diff] [prs]")
             exit(2)
         }
         let output = URL(fileURLWithPath: arguments[1])
@@ -34,7 +34,7 @@ enum VisualRenderer {
             for _ in 0..<100 where model.history == nil { try await Task.sleep(for: .milliseconds(50)) }
             for _ in 0..<60 where model.openRow != nil && model.rowFiles == nil { try await Task.sleep(for: .milliseconds(50)) }
             // "diff" also opens the first file's diff under the graph.
-            if arguments.count > 8, arguments[8] == "diff", let file = model.rowFiles?.first {
+            if arguments.dropFirst(8).contains("diff"), let file = model.rowFiles?.first {
                 model.toggleDiff(of: file)
                 for _ in 0..<60 where model.fileDiff == nil { try await Task.sleep(for: .milliseconds(50)) }
             }
@@ -46,7 +46,7 @@ enum VisualRenderer {
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = NSHostingController(rootView: MainWindowView(model: model))
+        window.contentViewController = NSHostingController(rootView: content(model, pullRequests: arguments.dropFirst(8).contains("prs")))
         window.setContentSize(NSSize(width: width, height: height))
         window.orderFront(nil)
         try await Task.sleep(for: .milliseconds(1500))
@@ -68,5 +68,25 @@ enum VisualRenderer {
         try bitmap.representation(using: .png, properties: [:])!.write(to: output)
         print(output.path)
         exit(0)
+    }
+
+    /// The window, or with `pullRequests` only the open repository, its branches given pull requests in every
+    /// state: the demo's remotes are folders, not GitHub, so this stands in for gh's answer.
+    private static func content(_ model: WorkspaceModel, pullRequests: Bool) -> AnyView {
+        guard pullRequests, let repository = model.selectedRepository else { return AnyView(MainWindowView(model: model)) }
+        let samples: [(PullRequestInfo.State, PullRequestInfo.Checks, PullRequestInfo.Review)] = [
+            (.open, .failing, .changesRequested), (.open, .passing, .approved), (.draft, .running, .none),
+            (.merged, .passing, .approved), (.closed, .none, .none), (.open, .running, .none)
+        ]
+        let branches = repository.places.compactMap { $0.branch != nil ? $0.branchName : nil }
+        let stand = branches.enumerated().map { index, name in
+            let (state, checks, review) = samples[index % samples.count]
+            return (name, PullRequestInfo(
+                number: 40 + index, title: "Change on \(name)", state: state, checks: checks, review: review,
+                url: URL(string: "https://github.com/demo/\(repository.name)/pull/\(40 + index)")!, updatedAt: Date()
+            ))
+        }
+        let view = RepositoryView(model: model, repository: repository, pullRequests: Dictionary(stand) { first, _ in first })
+        return AnyView(view.textRole(.primary))
     }
 }

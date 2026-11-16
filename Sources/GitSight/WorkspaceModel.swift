@@ -21,6 +21,12 @@ final class WorkspaceModel {
     private static let refreshInterval: TimeInterval = 60
     /// A window left open rescans this often, for new repositories and work that aged into a new verdict.
     private static let periodicScanInterval: Duration = .seconds(5 * 60)
+    /// A scan reads pull requests again only once they are this old: asking GitHub is slow and rate-limited.
+    /// Under the five minutes between periodic scans, which would otherwise read them only every other time,
+    /// as one scan finishes a moment sooner than the last.
+    private static let pullRequestInterval: TimeInterval = 4 * 60
+    /// How many repositories ask gh at once.
+    private static let pullRequestWidth = 4
 
     private(set) var rootURL: URL?
     private(set) var repositories: [RepositorySnapshot] = []
@@ -31,6 +37,14 @@ final class WorkspaceModel {
     private(set) var lastScanDate: Date?
     /// The user stopped the scan; coming back to the app does not restart it.
     private(set) var scanStopped = false
+    /// Each branch's pull request on GitHub, by repository path, then by branch name. Apart from the snapshots,
+    /// which each scan replaces whole, and read less often.
+    private(set) var pullRequests: [String: [String: PullRequestInfo]] = [:]
+    /// When gh was last asked, whether it answered or not.
+    private(set) var pullRequestsUpdatedAt: Date?
+    /// Why some repositories' pull requests couldn't be read; their last answer stays on screen.
+    private(set) var pullRequestError: String?
+    private(set) var isReadingPullRequests = false
     var filter = ""
     var showsScanFailures = false
     // View state that outlives a redraw lives here: `@State` is a macro in the macOS 26 SDK,
@@ -99,6 +113,9 @@ final class WorkspaceModel {
     /// Tells a scan's late progress and result apart from those of the scan that replaced it.
     private var scanID: UUID?
     private var historyTask: Task<Void, Never>?
+    private var pullRequestTask: Task<Void, Never>?
+    /// Tells a pull request read's result apart from that of the read that replaced it.
+    private var pullRequestID: UUID?
     private var filesTask: Task<Void, Never>?
     private var diffTask: Task<Void, Never>?
 
@@ -157,6 +174,7 @@ final class WorkspaceModel {
             repositories = []
             showOverview()
             lastScanDate = nil
+            forgetPullRequests()
         }
         scan()
     }
@@ -220,6 +238,9 @@ final class WorkspaceModel {
         watch()
         // Changes that came in while scanning may have landed after the scan read that repository.
         if !changedPaths.isEmpty { repositoriesChanged([]) }
+        if !isReadingPullRequests, pullRequestsUpdatedAt.map({ Date().timeIntervalSince($0) >= Self.pullRequestInterval }) ?? true {
+            refreshPullRequests()
+        }
     }
 
     /// Shows new snapshots and keeps the user's place, down to the open row and diff.
@@ -312,6 +333,68 @@ final class WorkspaceModel {
             }
             self?.changeTask = nil
         }
+    }
+
+    // MARK: Pull requests
+
+    /// Asks gh for the pull requests of every repository on GitHub, a few repositories at a time.
+    func refreshPullRequests() {
+        pullRequestTask?.cancel()
+        let id = UUID()
+        pullRequestID = id
+        isReadingPullRequests = true
+        pullRequestsUpdatedAt = Date()
+        let targets = repositories.filter { $0.pullRequestRepository != nil }
+        let width = Self.pullRequestWidth
+        let worker = Task.detached(priority: .utility) { () async -> [(String, Result<[String: PullRequestInfo], Error>)] in
+            let read = { (repository: RepositorySnapshot) in
+                (repository.path.path, Result { try PullRequestReader().pullRequests(for: repository) })
+            }
+            return await withTaskGroup(of: (String, Result<[String: PullRequestInfo], Error>).self) { group in
+                var pending = targets.makeIterator()
+                for _ in 0..<width {
+                    guard let repository = pending.next() else { break }
+                    group.addTask { read(repository) }
+                }
+                var results: [(String, Result<[String: PullRequestInfo], Error>)] = []
+                while let result = await group.next() {
+                    results.append(result)
+                    if let repository = pending.next() { group.addTask { read(repository) } }
+                }
+                return results
+            }
+        }
+        pullRequestTask = Task { [weak self] in
+            let results = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+            guard let self, !Task.isCancelled, self.pullRequestID == id else { return }
+            self.isReadingPullRequests = false
+            // A repository gh failed for keeps its last answer; one no longer on GitHub, or gone, loses it.
+            let paths = Set(targets.map(\.path.path))
+            var updated = self.pullRequests.filter { paths.contains($0.key) }
+            var failures: [String] = []
+            for (path, result) in results {
+                switch result {
+                case .success(let pulls): updated[path] = pulls
+                case .failure(let error) where !(error is CancellationError): failures.append(error.localizedDescription)
+                case .failure: break
+                }
+            }
+            self.pullRequests = updated
+            // A missing or logged-out gh fails every repository the same way; that is said once.
+            let messages = failures.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            let shown = messages.prefix(5).joined(separator: "\n")
+            self.pullRequestError = messages.isEmpty ? nil : messages.count > 5 ? "\(shown)\nand \(messages.count - 5) more" : shown
+        }
+    }
+
+    /// Another folder's repositories have other pull requests.
+    private func forgetPullRequests() {
+        pullRequestTask?.cancel()
+        pullRequestID = nil
+        isReadingPullRequests = false
+        pullRequests = [:]
+        pullRequestsUpdatedAt = nil
+        pullRequestError = nil
     }
 
     // MARK: Navigation
@@ -682,11 +765,12 @@ final class WorkspaceModel {
 
     // MARK: Agent tasks
 
-    /// What a place's "Copy task" copies for a place, with the uncommitted files when they are on screen.
-    func task(for place: WorkPlace) -> String? {
+    /// What a place's "Copy task" copies for a place, with the uncommitted files when they are on screen
+    /// and the branch's pull request when there is one.
+    func task(for place: WorkPlace, pullRequest: PullRequestInfo?) -> String? {
         guard let repository = selectedRepository else { return nil }
         let files = place.worktree.flatMap { openRow == .uncommitted($0.path) ? rowFiles : nil }
-        return WorkText.task(for: place, in: repository, files: files)
+        return WorkText.task(for: place, in: repository, files: files, pullRequest: pullRequest)
     }
 
     func copy(_ text: String, id: String) {

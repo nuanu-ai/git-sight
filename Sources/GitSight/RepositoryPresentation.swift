@@ -295,8 +295,15 @@ enum WorkText {
         return place.isDeletedBranch ? "deleted branch \(place.branchLabel)" : "branch \(place.branchLabel)"
     }
 
-    /// A request an agent can act on without opening git-sight. `files` are the uncommitted files, when loaded.
-    static func task(for place: WorkPlace, in repository: RepositorySnapshot, files: [CommitFileSnapshot]? = nil, now: Date = Date()) -> String {
+    /// A request an agent can act on without opening git-sight. `files` are the uncommitted files, when loaded;
+    /// `pullRequest` is the branch's, when GitHub has one.
+    static func task(
+        for place: WorkPlace,
+        in repository: RepositorySnapshot,
+        files: [CommitFileSnapshot]? = nil,
+        pullRequest: PullRequestInfo? = nil,
+        now: Date = Date()
+    ) -> String {
         var lines = ["In \(RepositoryText.path(repository.path)), the \(name(place)) has work that may be abandoned:"]
         for piece in place.pieces {
             switch piece.kind {
@@ -322,6 +329,9 @@ enum WorkText {
                 lines.append("- The branch is already merged into \(repository.base)" + (place.worktree == nil ? "." : ", and the worktree holds nothing else."))
             }
         }
+        if let pullRequest {
+            lines.append("- PR #\(pullRequest.number) \(pullRequest.status): \(pullRequest.url.absoluteString)")
+        }
         lines.append("Find out what this is and what is worth keeping. Commit and push what's needed. For what can go, list the commands (`git worktree remove`, `git branch -d`, `git stash drop`) and wait for me to confirm before running them. Don't use -D or --force.")
         return lines.joined(separator: "\n")
     }
@@ -336,5 +346,44 @@ enum WorkText {
         }
         lines.append("Go through it in this order and show me a plan first: what to keep, what to merge, what can go. Don't delete anything until I confirm.")
         return lines.joined(separator: "\n")
+    }
+}
+
+// MARK: - Pull requests
+
+extension PullRequestInfo {
+    /// Checks and review matter only while the pull request can still change.
+    var isOpen: Bool { state == .open || state == .draft }
+
+    /// What the badge's marks say, in words: "open, CI failing, changes requested", or just "merged".
+    var status: String {
+        var parts: [String]
+        switch state {
+        case .open: parts = ["open"]
+        case .draft: parts = ["draft"]
+        case .merged: return "merged"
+        case .closed: return "closed"
+        }
+        switch checks {
+        case .passing: parts.append("CI passing")
+        case .running: parts.append("CI running")
+        case .failing: parts.append("CI failing")
+        case .none: break
+        }
+        switch review {
+        case .approved: parts.append("approved")
+        case .changesRequested: parts.append("changes requested")
+        case .none: break
+        }
+        return parts.joined(separator: ", ")
+    }
+}
+
+extension WorkPlace {
+    /// The pull request of the place's branch, from `pullRequests` by head branch. A deleted branch's stashes
+    /// and a detached HEAD have none.
+    func pullRequest(in pullRequests: [String: PullRequestInfo]) -> PullRequestInfo? {
+        guard branch != nil, let branchName else { return nil }
+        return pullRequests[branchName]
     }
 }

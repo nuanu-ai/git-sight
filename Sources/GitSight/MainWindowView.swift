@@ -17,7 +17,7 @@ struct MainWindowView: View {
                         .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 360)
                 } detail: {
                     if let repository = model.selectedRepository {
-                        RepositoryView(model: model, repository: repository)
+                        RepositoryView(model: model, repository: repository, pullRequests: model.pullRequests[repository.path.path] ?? [:])
                     } else {
                         OverviewView(model: model)
                     }
@@ -280,6 +280,13 @@ private struct SidebarFooter: View {
                     .fixedSize()
                     .foregroundStyle(.orange)
                     .help(errorMessage)
+            }
+            if let pullRequestError = model.pullRequestError {
+                // The badges shown are from the last time gh answered.
+                Label("Couldn't read pull requests", systemImage: "exclamationmark.triangle")
+                    .fixedSize()
+                    .foregroundStyle(.orange)
+                    .help(pullRequestError)
             }
             if !model.scanFailures.isEmpty {
                 Button {

@@ -25,6 +25,9 @@ struct GitSightApp: App {
                 Button("Refresh", action: model.scan)
                     .keyboardShortcut("r")
                     .disabled(model.rootURL == nil || model.isScanning)
+                Button("Refresh Pull Requests", action: model.refreshPullRequests)
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+                    .disabled(model.repositories.isEmpty || model.isReadingPullRequests)
             }
             TextSizeCommands()
             CommandGroup(before: .toolbar) {
