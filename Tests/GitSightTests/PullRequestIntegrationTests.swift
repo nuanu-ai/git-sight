@@ -19,7 +19,8 @@ enum PullRequestIntegrationTests {
             entry(21, branch: "fix/c", owner: "me", updated: "2026-11-02T09:00:00Z", title: "Fix the lookup")
         ]))
 
-        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+        let repository = fork(at: root, tracking: tracking(["feature/a", "feature/b", "main"]).merging(tracking(["fix/c"], on: "origin")) { $1 })
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: repository)
 
         try expectEqual(pulls.mapValues(\.number), ["feature/a": 12, "feature/b": 13, "fix/c": 21], "each branch maps to its newest pull request from the repository or the fork")
         try expectEqual(pulls["fix/c"], PullRequestInfo(
@@ -31,6 +32,50 @@ enum PullRequestIntegrationTests {
             url: URL(string: "https://github.com/acme/widgets/pull/21")!,
             updatedAt: date("2026-11-02T09:00:00Z")
         ), "a pull request keeps its title, link and last update")
+    }
+
+    /// A branch shows the pull request of the branch it pushes to: the head must be the GitHub owner of the remote
+    /// it tracks, and its name there, which may differ from the local one. A branch never pushed has none,
+    /// whatever is named like it, and neither has one tracking a remote off GitHub. A fork's main, tracking
+    /// upstream's, does not take the pull request the fork once opened from its own main.
+    static func testABranchGetsThePullRequestOfTheBranchItPushesTo() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repositoryURL = root.appendingPathComponent("widgets", isDirectory: true)
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try "initial\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "tracked.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Initial"])
+        for (name, url) in [("origin", "git@github.com:Me/widgets.git"), ("upstream", "https://github.com/acme/widgets.git"), ("gitlab", "git@gitlab.com:me/widgets.git")] {
+            try runGit(in: repositoryURL, ["remote", "add", name, url])
+        }
+        for name in ["local-only", "feature/x", "fx", "direct", "elsewhere"] {
+            try runGit(in: repositoryURL, ["branch", name])
+        }
+        for (branch, remote, head) in [
+            ("main", "upstream", "main"), ("feature/x", "origin", "feature/x"), ("fx", "origin", "feature/y"),
+            ("direct", "upstream", "direct"), ("elsewhere", "gitlab", "elsewhere")
+        ] {
+            try runGit(in: repositoryURL, ["config", "branch.\(branch).remote", remote])
+            try runGit(in: repositoryURL, ["config", "branch.\(branch).merge", "refs/heads/\(head)"])
+        }
+        let gh = try fakeGH(in: root, answer: list([
+            entry(1, branch: "local-only", owner: "acme"),
+            entry(2, branch: "main", owner: "me"),
+            entry(3, branch: "feature/x", owner: "me"),
+            entry(7, branch: "feature/x", owner: "stranger", updated: "2026-11-09T09:00:00Z"),
+            entry(4, branch: "feature/y", owner: "me"),
+            entry(5, branch: "direct", owner: "acme"),
+            entry(6, branch: "elsewhere", owner: "me")
+        ]))
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: snapshot)
+
+        try expectEqual(pulls.mapValues(\.number), ["feature/x": 3, "fx": 4, "direct": 5], "each pushed branch gets the pull request of its own head")
     }
 
     /// One failed check fails the pull request, whatever else is still running; one still running keeps it running.
@@ -72,7 +117,7 @@ enum PullRequestIntegrationTests {
             entry(index + 1, branch: rollup.0, checks: rollup.1)
         }))
 
-        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root, tracking: tracking(rollups.map(\.0))))
 
         try expectEqual(
             pulls.mapValues(\.checks),
@@ -98,7 +143,8 @@ enum PullRequestIntegrationTests {
             openAnswer: list([ready, draft, waiting, reworking])
         )
 
-        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+        let repository = fork(at: root, tracking: tracking(["ready", "wip", "shipped", "rejected", "waiting", "reworking"]))
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: repository)
 
         try expectEqual(pulls.mapValues(\.state), [
             "ready": .open, "wip": .draft, "shipped": .merged, "rejected": .closed, "waiting": .open, "reworking": .open
@@ -161,7 +207,7 @@ enum PullRequestIntegrationTests {
         for (name, value) in variables { setenv(name, value, 1) }
         defer { for name in variables.keys { unsetenv(name) } }
 
-        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root, tracking: tracking(["feature/a"])))
 
         try expectEqual(pulls.mapValues(\.number), ["feature/a": 1], "gh reads github.com and prints plain JSON")
     }
@@ -246,15 +292,24 @@ enum PullRequestIntegrationTests {
         return root
     }
 
-    /// A fork: origin is the user's copy, upstream the repository pull requests go to.
-    static func fork(at root: URL) -> RepositorySnapshot {
+    /// A fork: origin is the user's copy, upstream the repository pull requests go to. `tracking` gives local
+    /// branches their upstream, e.g. "origin/feature/x".
+    static func fork(at root: URL, tracking: [String: String] = [:]) -> RepositorySnapshot {
         RepositorySnapshot(
             dirtyFileCount: 0,
             path: root,
             name: "widgets",
+            branches: tracking.sorted { $0.key < $1.key }.map { name, upstream in
+                BranchSnapshot(name: name, upstream: upstream, ahead: 0, behind: 0, lastCommitDate: nil, hasWorktree: false)
+            },
             remoteWebURL: URL(string: "https://github.com/Me/widgets"),
             remoteWebURLs: ["origin": URL(string: "https://github.com/Me/widgets")!, "upstream": URL(string: "https://github.com/acme/widgets")!]
         )
+    }
+
+    /// Local branches that track the branch of the same name on `remote`.
+    static func tracking(_ names: [String], on remote: String = "upstream") -> [String: String] {
+        Dictionary(uniqueKeysWithValues: names.map { ($0, "\(remote)/\($0)") })
     }
 
     struct FakeGH {
