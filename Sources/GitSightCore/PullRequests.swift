@@ -94,12 +94,13 @@ public struct PullRequestReader {
         return (["/opt/homebrew/bin/gh", "/usr/local/bin/gh"] + path).first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// The newest pull request of each branch, by the branch's name, in one call to gh per repository.
-    /// Only pull requests from the queried repository's owner, or from origin's owner when origin is a fork,
-    /// count: a stranger's fork may have a branch with the same name. A repository that isn't on GitHub has none.
+    /// Each pushed branch's pull request, by the local branch's name. A pull request belongs to a branch when its
+    /// head is the branch the local one tracks: the same name on the remote, in the repository of that remote's
+    /// GitHub owner. So a branch never pushed has none, though a colleague's branch may share its name, and a
+    /// fork's main, tracking upstream's, does not take a pull request opened from the fork's own main.
+    /// A repository that isn't on GitHub has none.
     public func pullRequests(for repository: RepositorySnapshot) throws -> [String: PullRequestInfo] {
         guard let target = repository.pullRequestRepository else { return [:] }
-        let owners = Set([target, repository.remoteWebURLs["origin"].flatMap(GitHubRepository.init(webURL:))].compactMap { $0?.owner.lowercased() })
         guard let executable = gh ?? Self.locateGH(), FileManager.default.isExecutableFile(atPath: executable) else {
             throw PullRequestError.ghNotFound
         }
@@ -133,12 +134,19 @@ public struct PullRequestReader {
             throw PullRequestError.malformedOutput(repository: target.slug)
         }
 
-        var newest: [String: Entry] = [:]
-        for entry in entries where owners.contains(entry.headRepositoryOwner?.login.lowercased() ?? "") {
-            if let current = newest[entry.headRefName], (current.updatedAt, current.number) > (entry.updatedAt, entry.number) { continue }
-            newest[entry.headRefName] = entry
+        var pullRequests: [String: PullRequestInfo] = [:]
+        for branch in repository.branches {
+            // "<remote>/<branch>": a remote's name holds no "/", a branch's may.
+            guard let upstream = branch.upstream, let slash = upstream.firstIndex(of: "/"),
+                  let owner = repository.remoteWebURLs[String(upstream[..<slash])].flatMap(GitHubRepository.init(webURL:))?.owner.lowercased()
+            else { continue }
+            let head = upstream[upstream.index(after: slash)...]
+            let candidates = entries.filter { $0.headRefName == head && $0.headRepositoryOwner?.login.lowercased() == owner }
+            if let newest = candidates.max(by: { ($0.updatedAt, $0.number) < ($1.updatedAt, $1.number) }) {
+                pullRequests[branch.name] = newest.info
+            }
         }
-        return newest.mapValues(\.info)
+        return pullRequests
     }
 
     /// The first line gh printed that says anything. gh doesn't print tokens, but should a message quote one,
