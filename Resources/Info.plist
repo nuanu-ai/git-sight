@@ -9,7 +9,7 @@
     <key>CFBundleIconFile</key>
     <string>AppIcon.icns</string>
     <key>CFBundleIdentifier</key>
-    <string>ai.nuanu.git-sight</string>
+    <string>com.kolkovsky.git-sight</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
@@ -28,13 +28,5 @@
     <string>© 2026 Nuanu AI Lab</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
-    <key>SUEnableAutomaticChecks</key>
-    <true/>
-    <key>SUFeedURL</key>
-    <string>https://raw.githubusercontent.com/nuanu-ai/git-sight/main/appcast.xml</string>
-    <key>SUPublicEDKey</key>
-    <string>AqpOMmRJ8gU/A3V2OQEr1VziqGgUk9l9D/jHEgg57XQ=</string>
-    <key>SUScheduledCheckInterval</key>
-    <integer>3600</integer>
 </dict>
 </plist>

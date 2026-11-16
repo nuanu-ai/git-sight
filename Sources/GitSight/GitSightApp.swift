@@ -5,15 +5,10 @@ import SwiftUI
 @MainActor
 struct GitSightApp: App {
     private let model = WorkspaceModel()
-    private let updater = AppUpdater()
 
     var body: some Scene {
         Window("Git Sight", id: "main") {
             MainWindowView(model: model)
-                // Shows only when a newer version is out.
-                .toolbar {
-                    ToolbarItem(placement: .primaryAction) { UpdatePill(updater: updater) }
-                }
                 .onAppear { model.refreshIfStale() }
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     model.refreshIfStale()
@@ -23,10 +18,6 @@ struct GitSightApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("About Git Sight", action: Self.showAbout)
-            }
-            CommandGroup(after: .appInfo) {
-                Button("Check for Updates…", action: updater.checkForUpdates)
-                    .disabled(!updater.canCheckForUpdates)
             }
             CommandGroup(after: .newItem) {
                 Button("Choose Folder…", action: model.chooseRoot)
@@ -44,16 +35,18 @@ struct GitSightApp: App {
         }
     }
 
-    /// The standard About panel with a link to the source under the copyright.
+    /// The standard About panel. This is a personal build, so it says so and credits the project it forks.
     private static func showAbout() {
         let link = "github.com/nuanu-ai/git-sight"
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
-        let credits = NSAttributedString(string: link, attributes: [
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let credits = NSMutableAttributedString(string: "Personal fork of ", attributes: [.font: font, .paragraphStyle: paragraph])
+        credits.append(NSAttributedString(string: link, attributes: [
             .link: URL(string: "https://\(link)")!,
-            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .font: font,
             .paragraphStyle: paragraph
-        ])
+        ]))
         NSApplication.shared.orderFrontStandardAboutPanel(options: [.credits: credits])
         NSApplication.shared.activate()
     }
