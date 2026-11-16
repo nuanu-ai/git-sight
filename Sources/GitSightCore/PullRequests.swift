@@ -101,12 +101,14 @@ public struct PullRequestReader {
         guard let executable = gh ?? Self.locateGH(), FileManager.default.isExecutableFile(atPath: executable) else {
             throw PullRequestError.ghNotFound
         }
-        // gh must not wait for an answer nobody can give, nor color its output or check for updates.
-        let environment = ProcessInfo.processInfo.environment.merging([
+        // gh must not wait for an answer nobody can give, nor color its output or check for updates,
+        // whatever the shell that started the app set.
+        let environment = ProcessInfo.processInfo.environment.filter { !["GH_FORCE_TTY", "CLICOLOR_FORCE"].contains($0.key) }.merging([
             "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "GH_NO_UPDATE_NOTIFIER": "1"
         ]) { _, new in new }
         let arguments = [
-            "pr", "list", "-R", target.slug, "--state", "all", "--limit", "200",
+            // With a host: a bare owner/name goes to GH_HOST, or to the only host gh is logged in to.
+            "pr", "list", "-R", "github.com/\(target.slug)", "--state", "all", "--limit", "200",
             "--json", "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,statusCheckRollup,reviewDecision"
         ]
         let result = try ProcessRunner(
