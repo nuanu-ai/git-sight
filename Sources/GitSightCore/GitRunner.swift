@@ -1,20 +1,12 @@
-import Darwin
 import Foundation
-
-struct GitResult {
-    let status: Int32
-    let standardOutput: Data
-    let standardError: String
-}
 
 struct GitRunner {
     /// `config` goes through GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, which take any key as is,
     /// where `-c key=value` would split a key that contains "=".
-    func run(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> GitResult {
-        let executable = Self.executable
+    func run(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> ProcessResult {
         // A signed commit would make git log run gpg.program, which the repository's config may point anywhere.
         let command = [
-            executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
+            "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
             "-c", "log.showSignature=false", "-C", repositoryURL.path
         ] + arguments
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
@@ -27,164 +19,14 @@ struct GitRunner {
                 environment["GIT_CONFIG_VALUE_\(index)"] = entry.value
             }
         }
-
-        func launchError(_ code: Int32) -> NSError {
-            let underlying = NSError(domain: NSPOSIXErrorDomain, code: Int(code))
-            return NSError(
-                domain: "GitSight.GitRunner.ProcessLaunch",
-                code: Int(code),
-                userInfo: [
-                    NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) in \(repositoryURL.path): \(underlying.domain) \(underlying.code): \(underlying.localizedDescription)",
-                    NSUnderlyingErrorKey: underlying
-                ]
-            )
-        }
-
-        let outputPipe = try Self.makePipe()
-        let errorPipe: (read: Int32, write: Int32)
-        do {
-            errorPipe = try Self.makePipe()
-        } catch {
-            close(outputPipe.read)
-            close(outputPipe.write)
-            throw error
-        }
-
-        var fileActions: posix_spawn_file_actions_t?
-        var attributes: posix_spawnattr_t?
-        posix_spawn_file_actions_init(&fileActions)
-        posix_spawnattr_init(&attributes)
-        defer {
-            posix_spawn_file_actions_destroy(&fileActions)
-            posix_spawnattr_destroy(&attributes)
-        }
-        let setupResults = [
-            posix_spawn_file_actions_addclose(&fileActions, outputPipe.read),
-            posix_spawn_file_actions_addclose(&fileActions, errorPipe.read),
-            posix_spawn_file_actions_adddup2(&fileActions, outputPipe.write, STDOUT_FILENO),
-            posix_spawn_file_actions_adddup2(&fileActions, errorPipe.write, STDERR_FILENO),
-            posix_spawn_file_actions_addclose(&fileActions, outputPipe.write),
-            posix_spawn_file_actions_addclose(&fileActions, errorPipe.write),
-            posix_spawnattr_setpgroup(&attributes, 0),
-            posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT))
-        ]
-        if let code = setupResults.first(where: { $0 != 0 }) {
-            close(outputPipe.read)
-            close(outputPipe.write)
-            close(errorPipe.read)
-            close(errorPipe.write)
-            throw launchError(code)
-        }
-
-        let argv = command.map { strdup($0) } + [nil]
-        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
-        defer {
-            argv.forEach { free($0) }
-            envp.forEach { free($0) }
-        }
-        var pid = pid_t()
-        let spawnResult = posix_spawn(&pid, executable, &fileActions, &attributes, argv, envp)
-        guard spawnResult == 0 else {
-            close(outputPipe.read)
-            close(outputPipe.write)
-            close(errorPipe.read)
-            close(errorPipe.write)
-            throw launchError(spawnResult)
-        }
-        close(outputPipe.write)
-        close(errorPipe.write)
-        defer {
-            close(outputPipe.read)
-            close(errorPipe.read)
-        }
-        guard Self.makeNonblocking(outputPipe.read), Self.makeNonblocking(errorPipe.read) else {
-            let code = errno
-            Self.terminateAndWait(pid)
-            throw launchError(code)
-        }
-
-        // The kernel wakes the loop when git writes or exits, so a call returns the moment git ends.
-        // Polling with a sleep added up to 10 ms to each of a scan's thousand calls.
-        let queue = kqueue()
-        guard queue >= 0 else {
-            let code = errno
-            Self.terminateAndWait(pid)
-            throw launchError(code)
-        }
-        defer { close(queue) }
-        var pipes = [Self.event(outputPipe.read, EVFILT_READ, EV_ADD), Self.event(errorPipe.read, EVFILT_READ, EV_ADD)]
-        var exit = Self.event(pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, fflags: NOTE_EXIT)
-        // A process that exited before this cannot be watched; waitpid below finds it either way.
-        guard kevent(queue, &pipes, Int32(pipes.count), nil, 0, nil) == 0 else {
-            let code = errno
-            Self.terminateAndWait(pid)
-            throw launchError(code)
-        }
-        _ = kevent(queue, &exit, 1, nil, 0, nil)
-
-        var output = Data()
-        var errorOutput = Data()
-        var status = Int32()
-        var didCancel = false
-        var didTimeOut = false
-        let deadline = DispatchTime.now().uptimeNanoseconds + 60 * 1_000_000_000
-        var events = Array(repeating: Self.event(0, 0, 0), count: 3)
-        // The timeout only paces the cancellation and deadline checks.
-        var pace = timespec(tv_sec: 0, tv_nsec: 50_000_000)
-        while true {
-            let count = kevent(queue, nil, 0, &events, Int32(events.count), &pace)
-            if count == -1, errno != EINTR {
-                let code = errno
-                Self.terminateAndWait(pid)
-                throw launchError(code)
-            }
-            do {
-                try Self.readAvailable(outputPipe.read, into: &output)
-                try Self.readAvailable(errorPipe.read, into: &errorOutput)
-            } catch {
-                Self.terminateAndWait(pid)
-                throw error
-            }
-            // A pipe at its end stays readable; unwatched, it cannot wake the loop again and again.
-            for event in events.prefix(Int(max(count, 0))) where event.filter == Int16(EVFILT_READ) && event.flags & UInt16(EV_EOF) != 0 {
-                var unwatch = Self.event(Int32(event.ident), EVFILT_READ, EV_DELETE)
-                _ = kevent(queue, &unwatch, 1, nil, 0, nil)
-            }
-            if Task.isCancelled {
-                didCancel = true
-                Self.terminate(pid)
-                break
-            }
-            if DispatchTime.now().uptimeNanoseconds >= deadline {
-                didTimeOut = true
-                Self.terminate(pid)
-                break
-            }
-            let waitResult = waitpid(pid, &status, WNOHANG)
-            if waitResult == pid { break }
-            if waitResult == -1 {
-                if errno == EINTR { continue }
-                let code = errno
-                Self.terminateAndWait(pid)
-                throw launchError(code)
-            }
-        }
-        if didCancel || didTimeOut { Self.waitForExit(pid, &status) }
-        try Self.readAvailable(outputPipe.read, into: &output)
-        try Self.readAvailable(errorPipe.read, into: &errorOutput)
-        if didCancel { throw CancellationError() }
-        if didTimeOut {
-            throw NSError(
-                domain: "GitSight.GitRunner.Timeout",
-                code: Int(ETIMEDOUT),
-                userInfo: [NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) in \(repositoryURL.path): stopped after 60 seconds"]
-            )
-        }
-        return GitResult(
-            status: (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f),
-            standardOutput: output,
-            standardError: String(decoding: errorOutput, as: UTF8.self)
-        )
+        return try ProcessRunner(
+            executable: Self.executable,
+            arguments: command,
+            environment: environment,
+            timeoutSeconds: 60,
+            label: "git \(arguments.joined(separator: " ")) in \(repositoryURL.path)",
+            errorDomain: "GitSight.GitRunner"
+        ).run()
     }
 
     /// /usr/bin/git is xcrun's shim: it looks up the developer folder anew on every call, which doubled
@@ -197,52 +39,6 @@ struct GitRunner {
         return git.flatMap { FileManager.default.isExecutableFile(atPath: $0) ? $0 : nil } ?? "/usr/bin/git"
     }()
 
-    private static func event(_ identifier: Int32, _ filter: Int32, _ flags: Int32, fflags: UInt32 = 0) -> kevent {
-        kevent(ident: UInt(identifier), filter: Int16(filter), flags: UInt16(flags), fflags: fflags, data: 0, udata: nil)
-    }
-
-    private static func makePipe() throws -> (read: Int32, write: Int32) {
-        var descriptors = [Int32](repeating: 0, count: 2)
-        guard Darwin.pipe(&descriptors) == 0 else {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
-        return (descriptors[0], descriptors[1])
-    }
-
-    private static func makeNonblocking(_ descriptor: Int32) -> Bool {
-        let flags = fcntl(descriptor, F_GETFL)
-        return flags >= 0 && fcntl(descriptor, F_SETFL, flags | O_NONBLOCK) >= 0
-    }
-
-    private static func readAvailable(_ descriptor: Int32, into data: inout Data) throws {
-        var buffer = [UInt8](repeating: 0, count: 65_536)
-        // Bound each drain so a continuously writing descendant cannot block cancellation.
-        for _ in 0..<16 {
-            let count = read(descriptor, &buffer, buffer.count)
-            if count > 0 {
-                data.append(contentsOf: buffer.prefix(count))
-                continue
-            }
-            if count == 0 || errno == EAGAIN || errno == EWOULDBLOCK { return }
-            if errno == EINTR { continue }
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-        }
-    }
-
-    private static func terminate(_ pid: pid_t) {
-        if kill(-pid, SIGKILL) != 0 { kill(pid, SIGKILL) }
-    }
-
-    private static func waitForExit(_ pid: pid_t, _ status: UnsafeMutablePointer<Int32>) {
-        while waitpid(pid, status, 0) == -1 && errno == EINTR {}
-    }
-
-    private static func terminateAndWait(_ pid: pid_t) {
-        terminate(pid)
-        var status = Int32()
-        waitForExit(pid, &status)
-    }
-
     func output(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> String {
         try output(from: run(in: repositoryURL, arguments, config: config), in: repositoryURL, arguments)
     }
@@ -251,11 +47,11 @@ struct GitRunner {
         try checked(run(in: repositoryURL, arguments), in: repositoryURL, arguments)
     }
 
-    func output(from result: GitResult, in repositoryURL: URL, _ arguments: [String]) throws -> String {
+    func output(from result: ProcessResult, in repositoryURL: URL, _ arguments: [String]) throws -> String {
         String(decoding: try checked(result, in: repositoryURL, arguments), as: UTF8.self)
     }
 
-    private func checked(_ result: GitResult, in repositoryURL: URL, _ arguments: [String]) throws -> Data {
+    private func checked(_ result: ProcessResult, in repositoryURL: URL, _ arguments: [String]) throws -> Data {
         guard result.status == 0 else {
             let details = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
             throw NSError(
