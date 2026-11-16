@@ -116,11 +116,11 @@ enum PullRequestIntegrationTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let gh = try fakeGH(in: root, answer: "[]")
         let cases: [(name: String, remotes: [(String, String)], config: [(String, String)], asked: String?)] = [
-            ("fork", [("origin", "git@github.com:me/widgets.git"), ("upstream", "https://github.com/acme/widgets.git")], [], "acme/widgets"),
-            ("over-ssh", [("origin", "ssh://git@github.com/me/tool.git")], [], "me/tool"),
-            ("with-credentials", [("origin", "https://me:secret@github.com/me/site")], [], "me/site"),
-            ("rewritten", [("origin", "git@github.com:me/dots.git"), ("upstream", "gh:acme/dots")], [("url.git@github.com:.insteadOf", "gh:")], "acme/dots"),
-            ("upstream-elsewhere", [("origin", "https://github.com/me/lib"), ("upstream", "git@gitlab.com:acme/lib.git")], [], "me/lib"),
+            ("fork", [("origin", "git@github.com:me/widgets.git"), ("upstream", "https://github.com/acme/widgets.git")], [], "github.com/acme/widgets"),
+            ("over-ssh", [("origin", "ssh://git@github.com/me/tool.git")], [], "github.com/me/tool"),
+            ("with-credentials", [("origin", "https://me:secret@github.com/me/site")], [], "github.com/me/site"),
+            ("rewritten", [("origin", "git@github.com:me/dots.git"), ("upstream", "gh:acme/dots")], [("url.git@github.com:.insteadOf", "gh:")], "github.com/acme/dots"),
+            ("upstream-elsewhere", [("origin", "https://github.com/me/lib"), ("upstream", "git@gitlab.com:acme/lib.git")], [], "github.com/me/lib"),
             ("gitlab", [("origin", "git@gitlab.com:me/app.git")], [], nil),
             ("enterprise", [("origin", "https://github.example.com/me/app")], [], nil),
             ("no-remote", [], [], nil)
@@ -149,6 +149,21 @@ enum PullRequestIntegrationTests {
             }
             try expectEqual(pulls.isEmpty, true, "\(example.name): an empty list is no pull requests")
         }
+    }
+
+    /// gh is asked about github.com and answers in plain JSON whatever the shell that started the app set: a host-less
+    /// -R would follow GH_HOST to another server, and GH_FORCE_TTY or CLICOLOR_FORCE would color the JSON.
+    static func testTheShellCannotRedirectOrColorGH() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let gh = try fakeGH(in: root, answer: list([entry(1, branch: "feature/a")]))
+        let variables = ["GH_HOST": "ghe.example.com", "GH_FORCE_TTY": "1", "CLICOLOR_FORCE": "1"]
+        for (name, value) in variables { setenv(name, value, 1) }
+        defer { for name in variables.keys { unsetenv(name) } }
+
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+
+        try expectEqual(pulls.mapValues(\.number), ["feature/a": 1], "gh reads github.com and prints plain JSON")
     }
 
     /// A gh that can't be found, or that fails, as it does when it isn't logged in, is an error that says why
@@ -253,7 +268,8 @@ enum PullRequestIntegrationTests {
     }
 
     /// A gh that writes its arguments down, prints `answer` when asked for every state and `openAnswer` otherwise,
-    /// prints `errorOutput` to stderr, and exits with `status`.
+    /// prints `errorOutput` to stderr, and exits with `status`. Like gh, it takes a -R without a host to GH_HOST,
+    /// and colors its output when GH_FORCE_TTY or CLICOLOR_FORCE says so.
     static func fakeGH(in root: URL, answer: String, openAnswer: String? = nil, errorOutput: String = "", status: Int32 = 0) throws -> FakeGH {
         let all = root.appendingPathComponent("gh-all.json")
         let open = root.appendingPathComponent("gh-open.json")
@@ -266,6 +282,17 @@ enum PullRequestIntegrationTests {
         try """
         #!/bin/sh
         printf '%s\\n' "$@" > '\(arguments.path)'
+        repository=''
+        previous=''
+        for argument in "$@"; do
+            if [ "$previous" = '-R' ]; then repository="$argument"; fi
+            previous="$argument"
+        done
+        case "$repository" in
+            */*/*) ;;
+            *) if [ -n "$GH_HOST" ]; then echo "HTTP 404: Not Found (https://$GH_HOST/api/graphql)" >&2; exit 1; fi ;;
+        esac
+        if [ -n "$GH_FORCE_TTY" ] || { [ -n "$CLICOLOR_FORCE" ] && [ "$CLICOLOR_FORCE" != 0 ]; }; then printf '\\033[0;32m'; fi
         answer='\(open.path)'
         case " $* " in *" --state all "*) answer='\(all.path)' ;; esac
         cat "$answer"
