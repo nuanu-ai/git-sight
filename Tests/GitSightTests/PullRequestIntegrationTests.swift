@@ -4,25 +4,34 @@ import GitSightCore
 /// Pull requests come from the GitHub CLI. These tests put a stand-in for gh in its place: a script that
 /// writes down the arguments it was given and prints an answer in gh's own JSON.
 enum PullRequestIntegrationTests {
-    /// Each branch shows its newest pull request: the last updated, and of two updated together, the later one.
-    /// Only pull requests from the repository's owner or from origin's, the fork, count: a stranger's fork
-    /// may have a branch with the same name. GitHub logins ignore case.
-    static func testEachBranchGetsItsNewestPullRequest() throws {
+    /// Each branch shows its open pull request, a draft included, before any merged or closed one, even one a bot
+    /// touched later; then the last updated, and of two updated together, the later one. Only pull requests from
+    /// the owner of the remote the branch tracks count: a stranger's fork may have a branch with the same name.
+    /// GitHub logins ignore case.
+    static func testEachBranchGetsItsOpenElseNewestPullRequest() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
         let gh = try fakeGH(in: root, answer: list([
-            entry(12, branch: "feature/a", state: "CLOSED", updated: "2026-11-05T09:00:00Z"),
+            entry(12, branch: "feature/a", state: "MERGED", updated: "2026-11-05T09:00:00Z"),
             entry(10, branch: "feature/a", updated: "2026-11-01T09:00:00Z"),
+            entry(16, branch: "wip", state: "CLOSED", updated: "2026-11-06T09:00:00Z"),
+            entry(17, branch: "wip", draft: true, updated: "2026-11-02T09:00:00Z"),
+            entry(15, branch: "old-work", state: "MERGED", updated: "2026-11-04T09:00:00Z"),
+            entry(14, branch: "old-work", state: "CLOSED", updated: "2026-11-01T09:00:00Z"),
             entry(11, branch: "feature/b", updated: "2026-11-03T09:00:00Z"),
             entry(13, branch: "feature/b", updated: "2026-11-03T09:00:00Z"),
             entry(20, branch: "main", owner: "stranger", updated: "2026-11-06T09:00:00Z"),
             entry(21, branch: "fix/c", owner: "me", updated: "2026-11-02T09:00:00Z", title: "Fix the lookup")
         ]))
 
-        let repository = fork(at: root, tracking: tracking(["feature/a", "feature/b", "main"]).merging(tracking(["fix/c"], on: "origin")) { $1 })
+        let repository = fork(at: root, tracking: tracking(["feature/a", "wip", "old-work", "feature/b", "main"]).merging(tracking(["fix/c"], on: "origin")) { $1 })
         let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: repository)
 
-        try expectEqual(pulls.mapValues(\.number), ["feature/a": 12, "feature/b": 13, "fix/c": 21], "each branch maps to its newest pull request from the repository or the fork")
+        try expectEqual(
+            pulls.mapValues(\.number),
+            ["feature/a": 10, "wip": 17, "old-work": 15, "feature/b": 13, "fix/c": 21],
+            "each branch maps to its open, else newest, pull request from its own remote"
+        )
         try expectEqual(pulls["fix/c"], PullRequestInfo(
             number: 21,
             title: "Fix the lookup",

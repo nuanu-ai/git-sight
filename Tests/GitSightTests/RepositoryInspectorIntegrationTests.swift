@@ -160,7 +160,7 @@ enum RepositoryInspectorIntegrationTests {
             ("stashes know their branch and commit", WorkPlaceIntegrationTests.testStashesKnowTheirBranchAndCommit),
             ("work is listed where it sits", WorkPlaceIntegrationTests.testWorkIsListedWhereItSits),
             ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs),
-            ("each branch gets its newest pull request", PullRequestIntegrationTests.testEachBranchGetsItsNewestPullRequest),
+            ("each branch gets its open, else newest, pull request", PullRequestIntegrationTests.testEachBranchGetsItsOpenElseNewestPullRequest),
             ("a branch gets the pull request of the branch it pushes to", PullRequestIntegrationTests.testABranchGetsThePullRequestOfTheBranchItPushesTo),
             ("checks roll up failing over running over passing", PullRequestIntegrationTests.testChecksRollUpFailingOverRunningOverPassing),
             ("pull request state and review are reported", PullRequestIntegrationTests.testStateAndReviewAreReported),
