@@ -134,7 +134,75 @@ enum PullRequestIntegrationTests {
         }
     }
 
+    /// A gh that can't be found, or that fails, as it does when it isn't logged in, is an error that says why
+    /// in gh's own words: the first line it printed, with anything that looks like a token hidden.
+    static func testMissingOrFailingGHIsAClearError() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = fork(at: root)
+
+        let missing = root.appendingPathComponent("no-such-gh").path
+        _ = try expectError(.ghNotFound, "a gh that isn't there is reported as missing") {
+            try PullRequestReader(gh: missing).pullRequests(for: repository)
+        }
+
+        let loggedOut = try fakeGH(in: root, answer: "", errorOutput: """
+            To get started with GitHub CLI, please run:  gh auth login
+            Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.
+
+            """, status: 4)
+        let error = try expectError(
+            .ghFailed(repository: "acme/widgets", status: 4, message: "To get started with GitHub CLI, please run:  gh auth login"),
+            "gh's first line says why it failed"
+        ) {
+            try PullRequestReader(gh: loggedOut.path).pullRequests(for: repository)
+        }
+        try expectEqual(error.localizedDescription.contains("please run:  gh auth login"), true, "the message the app shows carries gh's words")
+
+        let leaky = try fakeGH(in: root, answer: "", errorOutput: """
+
+            HTTP 401: Bad credentials for gho_16C7e42F292c6912E7710c838347Ae178B4a and github_pat_11ABCDEFG0_abcdefXYZ (https://api.github.com/graphql)
+            Try authenticating with:  gh auth login
+
+            """, status: 1)
+        _ = try expectError(
+            .ghFailed(repository: "acme/widgets", status: 1, message: "HTTP 401: Bad credentials for [token] and [token] (https://api.github.com/graphql)"),
+            "a token in gh's message is hidden"
+        ) {
+            try PullRequestReader(gh: leaky.path).pullRequests(for: repository)
+        }
+    }
+
+    /// An answer that isn't the JSON asked for, such as an HTML error page or a changed format, is an error, not an empty list.
+    static func testMalformedAnswerIsAnError() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        for answer in [
+            "<!DOCTYPE html><html><body>Unicorn!</body></html>",
+            #"{"message":"Not Found"}"#,
+            #"[{"number":"forty","headRefName":"feature/a"}]"#
+        ] {
+            let gh = try fakeGH(in: root, answer: answer)
+            _ = try expectError(.malformedOutput(repository: "acme/widgets"), "\(answer.prefix(15)) is not a list of pull requests") {
+                try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root))
+            }
+        }
+    }
+
     // MARK: - Helpers
+
+    /// The error `body` throws, checked against `expected`.
+    static func expectError(_ expected: PullRequestError, _ behavior: String, _ body: () throws -> Void) throws -> PullRequestError {
+        do {
+            try body()
+        } catch let error as PullRequestError {
+            try expectEqual(error, expected, behavior)
+            return error
+        } catch {
+            throw TestFailure(description: "\(behavior): expected \(expected), got \(error)")
+        }
+        throw TestFailure(description: "\(behavior): expected \(expected), got no error")
+    }
 
     static func makeRoot() throws -> URL {
         let root = URL(fileURLWithPath: #filePath)

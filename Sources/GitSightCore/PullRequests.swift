@@ -55,6 +55,13 @@ public struct PullRequestInfo: Equatable, Sendable {
     }
 }
 
+/// Why pull requests couldn't be read.
+public enum PullRequestError: Error, Equatable {
+    case ghNotFound
+    case ghFailed(repository: String, status: Int32, message: String)
+    case malformedOutput(repository: String)
+}
+
 /// Reads pull requests with the GitHub CLI. It only lists them; it never changes anything on GitHub.
 public struct PullRequestReader {
     private let gh: String?
