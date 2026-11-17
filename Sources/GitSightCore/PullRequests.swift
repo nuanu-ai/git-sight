@@ -121,14 +121,19 @@ public struct PullRequestReader {
                 "pr", "list", "-R", "github.com/\(target.slug)", "--state", state, "--limit", String(limit),
                 "--json", "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,statusCheckRollup,reviewDecision"
             ]
-            let result = try ProcessRunner(
+            let runner = ProcessRunner(
                 executable: executable,
                 arguments: arguments,
                 environment: environment,
                 timeoutSeconds: 30,
                 label: "gh pr list -R \(target.slug) --state \(state)",
                 errorDomain: "GitSight.PullRequestReader"
-            ).run()
+            )
+            var result = try runner.run()
+            // GitHub's GraphQL gateway gives up on a heavy list now and then, and the same call passes a moment later.
+            if result.status != 0, Self.isGatewayFailure(result.standardError) {
+                result = try runner.run()
+            }
             guard result.status == 0 else {
                 throw PullRequestError.ghFailed(repository: target.slug, status: result.status, message: Self.firstLine(of: result.standardError))
             }
@@ -172,6 +177,11 @@ public struct PullRequestReader {
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .first { !$0.isEmpty } ?? "no message"
         return line.replacingOccurrences(of: "(gh[oprsu]_|github_pat_)[A-Za-z0-9_]+", with: "[token]", options: .regularExpression)
+    }
+
+    /// gh reports a failed API call as "HTTP <code>: …"; 502, 503 and 504 are the gateway giving up, not an answer.
+    private static func isGatewayFailure(_ output: String) -> Bool {
+        firstLine(of: output).range(of: "^HTTP 50[234]\\b", options: .regularExpression) != nil
     }
 
     /// One pull request as `gh pr list --json` prints it.
