@@ -115,11 +115,11 @@ public struct PullRequestReader {
         let environment = ProcessInfo.processInfo.environment.filter { !["GH_FORCE_TTY", "CLICOLOR_FORCE"].contains($0.key) }.merging([
             "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "GH_NO_UPDATE_NOTIFIER": "1"
         ]) { _, new in new }
-        func list(state: String, limit: Int) throws -> [Entry] {
+        func list(state: String, limit: Int, checks: Bool) throws -> [Entry] {
+            let fields = "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,reviewDecision" + (checks ? ",statusCheckRollup" : "")
             let arguments = [
                 // With a host: a bare owner/name goes to GH_HOST, or to the only host gh is logged in to.
-                "pr", "list", "-R", "github.com/\(target.slug)", "--state", state, "--limit", String(limit),
-                "--json", "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,statusCheckRollup,reviewDecision"
+                "pr", "list", "-R", "github.com/\(target.slug)", "--state", state, "--limit", String(limit), "--json", fields
             ]
             let runner = ProcessRunner(
                 executable: executable,
@@ -146,13 +146,16 @@ public struct PullRequestReader {
             }
         }
         // gh lists the newest first and stops at its limit, so in a busy repository an open pull request opened long
-        // ago falls out of a list of every state. Hence two lists: every open one, and the latest hundred of any
-        // state for the merged and closed ones. Each is a GraphQL query; GitHub allows 5,000 points an hour, and a
-        // page of up to a hundred pull requests with their checks costs a few, so a repository costs about 2 to 6
-        // points a refresh: 30 repositories read every four minutes take about 1,000 to 2,500 points an hour, more
-        // where hundreds of pull requests are open.
+        // ago falls out of a list of every state. Hence two lists: every open one with its checks, and the latest
+        // hundred of any state, without checks, for the merged and closed ones. GitHub's gateway gives up on a
+        // hundred pull requests with their checks (502, 504), and checks only matter while a pull request is open;
+        // the open list comes first, so an open pull request keeps its checks. Each list is a GraphQL query;
+        // GitHub allows 5,000 points an hour and a page of up to a hundred costs a few, so a repository costs
+        // about 2 to 6 points a refresh: 30 repositories read every four minutes take about 1,000 to 2,500 points
+        // an hour, more where hundreds of pull requests are open.
         var seen = Set<Int>()
-        let entries = try (list(state: "open", limit: 1000) + list(state: "all", limit: 100)).filter { seen.insert($0.number).inserted }
+        let entries = try (list(state: "open", limit: 1000, checks: true) + list(state: "all", limit: 100, checks: false))
+            .filter { seen.insert($0.number).inserted }
 
         var pullRequests: [String: PullRequestInfo] = [:]
         for branch in repository.branches {
