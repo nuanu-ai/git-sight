@@ -32,7 +32,7 @@ struct GitRunner {
     /// /usr/bin/git is xcrun's shim: it looks up the developer folder anew on every call, which doubled
     /// the cost of each of a scan's thousand calls. The folder is read once here, where the shim reads it:
     /// DEVELOPER_DIR, else the one xcode-select chose. Anything else still goes through the shim.
-    private static let executable: String = {
+    static let executable: String = {
         let folder = ProcessInfo.processInfo.environment["DEVELOPER_DIR"]
             ?? (try? FileManager.default.destinationOfSymbolicLink(atPath: "/var/db/xcode_select_link"))
         let git = folder.map { $0 + "/usr/bin/git" }

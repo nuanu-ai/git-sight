@@ -257,6 +257,8 @@ public struct RepositorySnapshot: Equatable {
     public let remoteWebURL: URL?
     /// Every remote's page on the web, by remote name; origin's is also `remoteWebURL`.
     public let remoteWebURLs: [String: URL]
+    /// The names of the remotes in the repository's config, sorted. A name may hold "/".
+    public let remotes: [String]
     public let lastActivity: Date?
     public let hasRemote: Bool
     /// The branch work is merged into, e.g. "main"; nil when the repository has none to tell.
@@ -279,6 +281,7 @@ public struct RepositorySnapshot: Equatable {
         stashes: [StashSnapshot] = [],
         remoteWebURL: URL? = nil,
         remoteWebURLs: [String: URL] = [:],
+        remotes: [String] = [],
         lastActivity: Date? = nil,
         hasRemote: Bool = true,
         baseBranch: String? = nil,
@@ -297,6 +300,7 @@ public struct RepositorySnapshot: Equatable {
         self.stashes = stashes
         self.remoteWebURL = remoteWebURL
         self.remoteWebURLs = remoteWebURLs
+        self.remotes = remotes
         self.lastActivity = lastActivity
         self.hasRemote = hasRemote
         self.baseBranch = baseBranch

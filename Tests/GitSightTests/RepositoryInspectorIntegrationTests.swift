@@ -182,7 +182,12 @@ enum RepositoryInspectorIntegrationTests {
             ("pull requests are asked of upstream, else origin, on GitHub only", PullRequestIntegrationTests.testPullRequestsAreAskedOfUpstreamElseOrigin),
             ("the shell cannot redirect or color gh", PullRequestIntegrationTests.testTheShellCannotRedirectOrColorGH),
             ("a missing or failing gh is a clear error", PullRequestIntegrationTests.testMissingOrFailingGHIsAClearError),
-            ("a malformed pull request list is an error", PullRequestIntegrationTests.testMalformedAnswerIsAnError)
+            ("a malformed pull request list is an error", PullRequestIntegrationTests.testMalformedAnswerIsAnError),
+            ("a push publishes the branch and runs the user's hooks", GitWriterIntegrationTests.testPushPublishesTheBranchAndRunsTheUsersHooks),
+            ("a push never forces over work on the server", GitWriterIntegrationTests.testPushNeverForcesOverWorkOnTheServer),
+            ("worktree removal keeps any changes", GitWriterIntegrationTests.testWorktreeRemovalKeepsAnyChanges),
+            ("branch deletion keeps unmerged work", GitWriterIntegrationTests.testBranchDeletionKeepsUnmergedWork),
+            ("writes stay in the repository they name", GitWriterIntegrationTests.testWritesStayInTheRepositoryTheyName)
         ] {
             await run(name: name, test, failures: &failures)
         }

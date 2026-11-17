@@ -46,6 +46,7 @@ public struct RepositoryInspector {
             stashes: stashes,
             remoteWebURL: config.urls["origin"].flatMap(webURL(from:)),
             remoteWebURLs: config.urls.compactMapValues(webURL(from:)),
+            remotes: config.remotes.sorted(),
             lastActivity: lastActivity,
             hasRemote: hasRemote,
             baseBranch: base?.name,

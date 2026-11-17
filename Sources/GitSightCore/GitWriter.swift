@@ -1,0 +1,154 @@
+import Foundation
+
+/// One command an action runs. These are the only commands git-sight writes with, and none of them forces: a push
+/// git would refuse as non-fast-forward fails, a worktree with changes stays, and an unmerged branch goes only with
+/// `deleteBranch(force: true)`, which the app plans only for a branch it found merged by its changes.
+public enum GitWrite: Equatable, Sendable {
+    /// `git push -u <remote> refs/heads/<branch>`. The full name, because a branch may be called "+x", which as a
+    /// bare refspec would force the push, and may share its name with a tag.
+    case push(remote: String, branch: String)
+    /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files.
+    case removeWorktree(URL)
+    /// `git branch -d <name>`, or -D with `force`. With `expectedTip`, a branch no longer at that commit is kept:
+    /// it got commits after it was found merged.
+    case deleteBranch(String, force: Bool, expectedTip: String? = nil)
+
+    /// The arguments after `git`, exactly as they run.
+    public var arguments: [String] {
+        switch self {
+        case .push(let remote, let branch): return ["push", "-u", remote, "refs/heads/\(branch)"]
+        case .removeWorktree(let path): return ["worktree", "remove", path.path]
+        case .deleteBranch(let name, let force, _): return ["branch", force ? "-D" : "-d", name]
+        }
+    }
+
+    /// The command as a terminal takes it, quoted where the shell would split or expand it.
+    public var commandLine: String {
+        (["git"] + arguments).map(Self.quoted).joined(separator: " ")
+    }
+
+    private static func quoted(_ argument: String) -> String {
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-")
+        if !argument.isEmpty, argument.unicodeScalars.allSatisfy(plain.contains) { return argument }
+        return "'" + argument.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    }
+}
+
+/// What an action will run, shown in full before it runs.
+public struct ActionPlan: Equatable, Sendable {
+    public let title: String
+    /// The folder the commands run in.
+    public let repositoryURL: URL
+    public let steps: [GitWrite]
+    /// It removes or deletes something.
+    public let isDestructive: Bool
+    /// What the commands alone don't say, such as why a branch is deleted with -D.
+    public let notes: [String]
+
+    public init(title: String, repositoryURL: URL, steps: [GitWrite], isDestructive: Bool, notes: [String] = []) {
+        self.title = title
+        self.repositoryURL = repositoryURL
+        self.steps = steps
+        self.isDestructive = isDestructive
+        self.notes = notes
+    }
+
+    /// The exact commands, in the order they run.
+    public var commandLines: [String] { steps.map(\.commandLine) }
+
+    /// It removes a worktree, which the user's VS Code workspaces follow.
+    public var changesWorktrees: Bool {
+        steps.contains { if case .removeWorktree = $0 { true } else { false } }
+    }
+}
+
+/// A command that failed, and what ran before it, which stays done.
+public struct GitWriteError: Error, Equatable, LocalizedError {
+    /// The command as the confirmation showed it.
+    public let command: String
+    /// Why, in git's own words: its first lines that say something, with any token hidden.
+    public let message: String
+    /// The plan's commands that ran before this one.
+    public internal(set) var completed: [String] = []
+
+    public var errorDescription: String? {
+        let done = completed.isEmpty ? "" : "\n\nAlready done:\n" + completed.joined(separator: "\n")
+        return "\(command) failed.\n\(message)\(done)"
+    }
+}
+
+/// Changes repositories, only when the user asked for it and confirmed the exact commands. Unlike `GitRunner`,
+/// which only reads, it runs git as a terminal would: the user's hooks run, pre-push included, and their config
+/// and SSH agent apply. The scanner and the inspector never use it.
+public struct GitWriter {
+    public init() {}
+
+    /// Pushes a branch to the remote it was pushed to, else origin, and makes that its upstream. Never forced:
+    /// git refuses a push that would drop commits on the server.
+    public func push(branch: BranchSnapshot, in repository: RepositorySnapshot) throws {
+        guard let remote = repository.pushRemote(for: branch) else {
+            throw GitWriteError(command: "git push", message: "\(repository.name) has no remote to push \(branch.name) to.")
+        }
+        try run(.push(remote: remote, branch: branch.name), in: repository.path)
+    }
+
+    /// Removes a linked worktree's folder and git's record of it. git refuses one with changes or untracked files.
+    public func removeWorktree(at path: URL, in repositoryURL: URL) throws {
+        try run(.removeWorktree(path), in: repositoryURL)
+    }
+
+    /// Deletes a branch, which git refuses while its commits are in neither its upstream nor HEAD. `force` deletes it
+    /// anyway; the app sets it only for a branch it found merged by its changes, as after a squash merge.
+    public func deleteBranch(_ name: String, in repositoryURL: URL, force: Bool = false) throws {
+        try run(.deleteBranch(name, force: force), in: repositoryURL)
+    }
+
+    /// Runs a plan's commands in order, and stops at the first that fails.
+    public func run(_ plan: ActionPlan) throws {
+        var completed: [String] = []
+        for step in plan.steps {
+            do {
+                try run(step, in: plan.repositoryURL)
+            } catch var error as GitWriteError {
+                error.completed = completed
+                throw error
+            }
+            completed.append(step.commandLine)
+        }
+    }
+
+    func run(_ write: GitWrite, in repositoryURL: URL) throws {}
+
+    /// The user's environment, as a terminal gives it to git: their SSH agent, GIT_SSH_COMMAND, HOME and settings.
+    /// Left out are only the variables that point git at another repository, so a command changes the repository it
+    /// runs in and no other. git may not stop to ask for a password: nobody could type it.
+    static func environment(_ inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        inherited.filter { !repositoryVariables.contains($0.key) }.merging(["GIT_TERMINAL_PROMPT": "0"]) { _, new in new }
+    }
+
+    /// `git rev-parse --local-env-vars`, less the ones that carry settings.
+    private static let repositoryVariables: Set = [
+        "GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+        "GIT_NAMESPACE"
+    ]
+
+    /// The lines of a program's error output that say why it failed: errors, fatals and rejections, then the first
+    /// other lines, twelve at most, in their order. Hints, blank lines and colors go; so do a URL's user and password
+    /// and anything shaped like a GitHub or GitLab token.
+    static func reason(in output: String, status: Int32) -> String {
+        let lines = output
+            .replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("hint:") }
+        let limit = 12
+        let important = lines.indices.filter { index in ["fatal:", "error:", "!"].contains { lines[index].hasPrefix($0) } }.prefix(limit)
+        let rest = lines.indices.filter { !important.contains($0) }.prefix(limit - important.count)
+        let kept = (Array(important) + rest).sorted().map { lines[$0] }
+        guard !kept.isEmpty else { return "It gave no reason (exit status \(status))." }
+        return kept.joined(separator: "\n")
+            .replacingOccurrences(of: "://[^/\\s@]+@", with: "://", options: .regularExpression)
+            .replacingOccurrences(of: "(gh[oprsu]_|github_pat_|glpat-)[A-Za-z0-9_-]+", with: "[token]", options: .regularExpression)
+    }
+}
