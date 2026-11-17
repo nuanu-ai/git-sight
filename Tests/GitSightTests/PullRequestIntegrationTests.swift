@@ -87,6 +87,40 @@ enum PullRequestIntegrationTests {
         try expectEqual(pulls.mapValues(\.number), ["feature/x": 3, "fx": 4, "direct": 5], "each pushed branch gets the pull request of its own head")
     }
 
+    /// A branch pushed without -u has no upstream, but origin holds a branch of its name: that is where it was
+    /// pushed, so it gets that branch's pull request. A branch origin does not hold gets none, even when a pull
+    /// request of its name exists.
+    static func testABranchPushedWithoutUpstreamGetsItsPullRequest() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repositoryURL = root.appendingPathComponent("widgets", isDirectory: true)
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try "initial\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "tracked.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Initial"])
+        try runGit(in: repositoryURL, ["remote", "add", "origin", "git@github.com:acme/widgets.git"])
+        for name in ["pushed-plain", "never-pushed", "feature/deep"] {
+            try runGit(in: repositoryURL, ["branch", name])
+        }
+        // What `git push origin pushed-plain` leaves behind: the remote-tracking ref, and no upstream.
+        for name in ["pushed-plain", "feature/deep"] {
+            try runGit(in: repositoryURL, ["update-ref", "refs/remotes/origin/\(name)", "HEAD"])
+        }
+        let gh = try fakeGH(in: root, answer: list([
+            entry(10, branch: "pushed-plain", owner: "acme"),
+            entry(11, branch: "never-pushed", owner: "acme"),
+            entry(12, branch: "feature/deep", owner: "acme")
+        ]))
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: snapshot)
+
+        try expectEqual(pulls.mapValues(\.number), ["pushed-plain": 10, "feature/deep": 12], "a branch pushed without -u gets the pull request of the branch of its name on origin")
+    }
+
     /// One failed check fails the pull request, whatever else is still running; one still running keeps it running.
     /// Check runs report a status and a conclusion, commit statuses a state. A job run again counts by its latest
     /// run, as GitHub shows it: the list keeps the runs it replaced. Jobs of the same name in two workflows are two jobs.

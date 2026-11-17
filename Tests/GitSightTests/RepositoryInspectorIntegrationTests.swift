@@ -172,6 +172,7 @@ enum RepositoryInspectorIntegrationTests {
             ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs),
             ("each branch gets its open, else newest, pull request", PullRequestIntegrationTests.testEachBranchGetsItsOpenElseNewestPullRequest),
             ("a branch gets the pull request of the branch it pushes to", PullRequestIntegrationTests.testABranchGetsThePullRequestOfTheBranchItPushesTo),
+            ("a branch pushed without upstream gets its pull request", PullRequestIntegrationTests.testABranchPushedWithoutUpstreamGetsItsPullRequest),
             ("checks roll up failing over running over passing", PullRequestIntegrationTests.testChecksRollUpFailingOverRunningOverPassing),
             ("pull request state and review are reported", PullRequestIntegrationTests.testStateAndReviewAreReported),
             ("an open pull request older than the recent ones keeps its badge", PullRequestIntegrationTests.testAnOpenPullRequestOlderThanTheRecentOnesKeepsItsBadge),
