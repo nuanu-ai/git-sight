@@ -344,6 +344,37 @@ enum PullRequestIntegrationTests {
         try expectEqual(refused.calls(), 1, "a refused login is not asked again")
     }
 
+    /// GitHub's gateway gives up on a hundred pull requests of every state with their checks (seen on
+    /// rebalancer-poc: 502, solana-defi-keeper-service: 504, every time), and answers the same list without
+    /// checks. Checks matter for open pull requests only, and those come from the list of open ones: badges show,
+    /// with the open pull request's checks.
+    static func testPullRequestsShowWhereGitHubCannotListEveryStateWithChecks() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = fork(at: root, tracking: tracking(["feature", "shipped"]))
+        let open = root.appendingPathComponent("open.json")
+        let all = root.appendingPathComponent("all.json")
+        let failing = entry(8, branch: "feature", checks: [checkRun("COMPLETED", "FAILURE")])
+        try list([failing]).write(to: open, atomically: true, encoding: .utf8)
+        try list([entry(8, branch: "feature"), entry(3, branch: "shipped", state: "MERGED")]).write(to: all, atomically: true, encoding: .utf8)
+        let script = root.appendingPathComponent("gh")
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" --state all "*statusCheckRollup*) echo 'HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)' >&2; exit 1 ;;
+            *" --state all "*) cat '\(all.path)' ;;
+            *) cat '\(open.path)' ;;
+        esac
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        let pulls = try PullRequestReader(gh: script.path).pullRequests(for: repository)
+
+        try expectEqual(pulls.mapValues(\.number), ["feature": 8, "shipped": 3], "open and merged pull requests show")
+        try expectEqual(pulls["feature"]?.checks, .failing, "the open pull request keeps its checks")
+    }
+
     static func testMissingOrFailingGHIsAClearError() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }

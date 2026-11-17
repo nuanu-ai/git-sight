@@ -174,6 +174,7 @@ enum RepositoryInspectorIntegrationTests {
             ("a branch gets the pull request of the branch it pushes to", PullRequestIntegrationTests.testABranchGetsThePullRequestOfTheBranchItPushesTo),
             ("a branch pushed without upstream gets its pull request", PullRequestIntegrationTests.testABranchPushedWithoutUpstreamGetsItsPullRequest),
             ("a bad gateway is tried once more", PullRequestIntegrationTests.testABadGatewayIsTriedOnceMore),
+            ("pull requests show where GitHub cannot list every state with checks", PullRequestIntegrationTests.testPullRequestsShowWhereGitHubCannotListEveryStateWithChecks),
             ("checks roll up failing over running over passing", PullRequestIntegrationTests.testChecksRollUpFailingOverRunningOverPassing),
             ("pull request state and review are reported", PullRequestIntegrationTests.testStateAndReviewAreReported),
             ("an open pull request older than the recent ones keeps its badge", PullRequestIntegrationTests.testAnOpenPullRequestOlderThanTheRecentOnesKeepsItsBadge),
