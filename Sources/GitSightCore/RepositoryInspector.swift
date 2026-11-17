@@ -632,6 +632,10 @@ public struct RepositoryInspector {
         let merges = try base.map { base in
             try self.merges(of: counted.filter { $0.unmerged > 0 }.map { (ref: $0.fields[0], commit: $0.fields[1]) }, into: base, in: repositoryURL)
         } ?? [:]
+        // `git push origin <branch>` sets no upstream; the branch of its name on origin is where it went.
+        let withoutUpstream = hasRemote ? counted.filter { $0.fields[4].isEmpty }.map { "refs/remotes/origin/\($0.name)" } : []
+        let onOrigin = withoutUpstream.isEmpty ? [] : Set(try git.output(in: repositoryURL, ["for-each-ref", "--format=%(refname)"] + withoutUpstream)
+            .split(separator: "\n").map(String.init))
         return (counted.map { branch in
             let fields = branch.fields
             return BranchSnapshot(
@@ -645,7 +649,8 @@ public struct RepositoryInspector {
                 upstreamGone: fields[6] == "[gone]",
                 isBase: branch.isBase,
                 unmergedCommits: merges[fields[0]] == .squashed ? 0 : branch.unmerged,
-                isUnrelated: merges[fields[0]] == .unrelated
+                isUnrelated: merges[fields[0]] == .unrelated,
+                pushedTo: onOrigin.contains("refs/remotes/origin/\(branch.name)") ? "origin/\(branch.name)" : nil
             )
         }, base)
     }

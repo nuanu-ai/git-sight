@@ -151,8 +151,9 @@ public struct PullRequestReader {
 
         var pullRequests: [String: PullRequestInfo] = [:]
         for branch in repository.branches {
-            // "<remote>/<branch>": a remote's name holds no "/", a branch's may.
-            guard let upstream = branch.upstream, let slash = upstream.firstIndex(of: "/"),
+            // "<remote>/<branch>": a remote's name holds no "/", a branch's may. Its upstream, else the branch of
+            // its name on origin, as a push without -u leaves it; a branch on no remote has no pull request.
+            guard let upstream = branch.pushedTo, let slash = upstream.firstIndex(of: "/"),
                   let owner = repository.remoteWebURLs[String(upstream[..<slash])].flatMap(GitHubRepository.init(webURL:))?.owner.lowercased()
             else { continue }
             let head = upstream[upstream.index(after: slash)...]
