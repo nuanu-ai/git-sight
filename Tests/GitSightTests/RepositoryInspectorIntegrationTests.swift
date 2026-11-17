@@ -12,6 +12,16 @@ func expectEqual<T: Equatable>(_ actual: T, _ expected: T, _ behavior: String) t
     }
 }
 
+/// The environment fixture git runs in: the caller's, with commit and tag signing switched off. A user whose global
+/// config signs every commit with a key that needs a touch or a passphrase would otherwise see every fixture fail.
+func fixtureGitEnvironment(_ environment: [String: String] = [:]) -> [String: String] {
+    ProcessInfo.processInfo.environment.merging([
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "commit.gpgsign", "GIT_CONFIG_VALUE_0": "false",
+        "GIT_CONFIG_KEY_1": "tag.gpgsign", "GIT_CONFIG_VALUE_1": "false"
+    ]) { _, new in new }.merging(environment) { _, new in new }
+}
+
 func runGit(in repositoryURL: URL, _ arguments: [String], environment: [String: String] = [:]) throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
@@ -19,7 +29,7 @@ func runGit(in repositoryURL: URL, _ arguments: [String], environment: [String: 
     process.currentDirectoryURL = repositoryURL
     process.standardOutput = Pipe()
     process.standardError = Pipe()
-    process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, new in new }
+    process.environment = fixtureGitEnvironment(environment)
     try process.run()
     process.waitUntilExit()
     guard process.terminationStatus == 0 else {
