@@ -174,6 +174,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a branch gets the pull request of the branch it pushes to", PullRequestIntegrationTests.testABranchGetsThePullRequestOfTheBranchItPushesTo),
             ("checks roll up failing over running over passing", PullRequestIntegrationTests.testChecksRollUpFailingOverRunningOverPassing),
             ("pull request state and review are reported", PullRequestIntegrationTests.testStateAndReviewAreReported),
+            ("an open pull request older than the recent ones keeps its badge", PullRequestIntegrationTests.testAnOpenPullRequestOlderThanTheRecentOnesKeepsItsBadge),
+            ("only GitHub pages are opened", PullRequestIntegrationTests.testOnlyGitHubPagesAreOpened),
             ("pull requests are asked of upstream, else origin, on GitHub only", PullRequestIntegrationTests.testPullRequestsAreAskedOfUpstreamElseOrigin),
             ("the shell cannot redirect or color gh", PullRequestIntegrationTests.testTheShellCannotRedirectOrColorGH),
             ("a missing or failing gh is a clear error", PullRequestIntegrationTests.testMissingOrFailingGHIsAClearError),

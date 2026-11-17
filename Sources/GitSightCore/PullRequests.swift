@@ -44,6 +44,12 @@ public struct PullRequestInfo: Equatable, Sendable {
     public let url: URL
     public let updatedAt: Date
 
+    /// The page a click opens: the pull request's URL when it is an https page on github.com, where pull requests
+    /// are read from; nil for any other link gh's answer might hold, which is then not opened.
+    public var link: URL? {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "github.com" ? url : nil
+    }
+
     public init(number: Int, title: String, state: State, checks: Checks, review: Review, url: URL, updatedAt: Date) {
         self.number = number
         self.title = title
@@ -109,30 +115,39 @@ public struct PullRequestReader {
         let environment = ProcessInfo.processInfo.environment.filter { !["GH_FORCE_TTY", "CLICOLOR_FORCE"].contains($0.key) }.merging([
             "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1", "GH_NO_UPDATE_NOTIFIER": "1"
         ]) { _, new in new }
-        let arguments = [
-            // With a host: a bare owner/name goes to GH_HOST, or to the only host gh is logged in to.
-            "pr", "list", "-R", "github.com/\(target.slug)", "--state", "all", "--limit", "200",
-            "--json", "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,statusCheckRollup,reviewDecision"
-        ]
-        let result = try ProcessRunner(
-            executable: executable,
-            arguments: arguments,
-            environment: environment,
-            timeoutSeconds: 30,
-            label: "gh pr list -R \(target.slug)",
-            errorDomain: "GitSight.PullRequestReader"
-        ).run()
-        guard result.status == 0 else {
-            throw PullRequestError.ghFailed(repository: target.slug, status: result.status, message: Self.firstLine(of: result.standardError))
+        func list(state: String, limit: Int) throws -> [Entry] {
+            let arguments = [
+                // With a host: a bare owner/name goes to GH_HOST, or to the only host gh is logged in to.
+                "pr", "list", "-R", "github.com/\(target.slug)", "--state", state, "--limit", String(limit),
+                "--json", "number,title,state,isDraft,url,headRefName,headRepositoryOwner,updatedAt,statusCheckRollup,reviewDecision"
+            ]
+            let result = try ProcessRunner(
+                executable: executable,
+                arguments: arguments,
+                environment: environment,
+                timeoutSeconds: 30,
+                label: "gh pr list -R \(target.slug) --state \(state)",
+                errorDomain: "GitSight.PullRequestReader"
+            ).run()
+            guard result.status == 0 else {
+                throw PullRequestError.ghFailed(repository: target.slug, status: result.status, message: Self.firstLine(of: result.standardError))
+            }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            do {
+                return try decoder.decode([Entry].self, from: result.standardOutput)
+            } catch {
+                throw PullRequestError.malformedOutput(repository: target.slug)
+            }
         }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        let entries: [Entry]
-        do {
-            entries = try decoder.decode([Entry].self, from: result.standardOutput)
-        } catch {
-            throw PullRequestError.malformedOutput(repository: target.slug)
-        }
+        // gh lists the newest first and stops at its limit, so in a busy repository an open pull request opened long
+        // ago falls out of a list of every state. Hence two lists: every open one, and the latest hundred of any
+        // state for the merged and closed ones. Each is a GraphQL query; GitHub allows 5,000 points an hour, and a
+        // page of up to a hundred pull requests with their checks costs a few, so a repository costs about 2 to 6
+        // points a refresh: 30 repositories read every four minutes take about 1,000 to 2,500 points an hour, more
+        // where hundreds of pull requests are open.
+        var seen = Set<Int>()
+        let entries = try (list(state: "open", limit: 1000) + list(state: "all", limit: 100)).filter { seen.insert($0.number).inserted }
 
         var pullRequests: [String: PullRequestInfo] = [:]
         for branch in repository.branches {

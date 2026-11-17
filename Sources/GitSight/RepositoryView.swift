@@ -469,7 +469,7 @@ private struct PRBadge: View {
 
     var body: some View {
         Button {
-            NSWorkspace.shared.open(pullRequest.url)
+            if let link = pullRequest.link { NSWorkspace.shared.open(link) }
         } label: {
             ViewThatFits(in: .horizontal) {
                 marks(full: true)
@@ -479,7 +479,7 @@ private struct PRBadge: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help("#\(pullRequest.number) \(pullRequest.title)\n\(pullRequest.status.prefix(1).uppercased() + pullRequest.status.dropFirst()). Click to open it on GitHub.")
+        .help("#\(pullRequest.number) \(pullRequest.title)\n\(pullRequest.status.prefix(1).uppercased() + pullRequest.status.dropFirst())." + (pullRequest.link == nil ? "" : " Click to open it on GitHub."))
         .accessibilityLabel("Pull request \(pullRequest.number), \(pullRequest.status)")
     }
 

@@ -163,6 +163,42 @@ enum PullRequestIntegrationTests {
         ], "the review decision is read")
     }
 
+    /// Every open pull request shows, however long ago it was opened, and so do merged and closed ones among the
+    /// latest of any state. gh lists the latest first and stops at its limit, so one open since long ago falls out
+    /// of the latest hundred in a busy repository; the stand-in leaves it out of its answer for every state.
+    static func testAnOpenPullRequestOlderThanTheRecentOnesKeepsItsBadge() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let old = entry(5, branch: "old-open", updated: "2025-01-10T09:00:00Z")
+        let fresh = entry(951, branch: "fresh", updated: "2026-11-11T09:00:00Z")
+        let merged = entry(950, branch: "recent", state: "MERGED", updated: "2026-11-10T09:00:00Z")
+        let gh = try fakeGH(in: root, answer: list([fresh, merged]), openAnswer: list([fresh, old]))
+
+        let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: fork(at: root, tracking: tracking(["old-open", "fresh", "recent"])))
+
+        try expectEqual(pulls.mapValues(\.number), ["old-open": 5, "fresh": 951, "recent": 950], "old open, fresh open and recently merged pull requests all show")
+    }
+
+    /// A click opens a pull request's page only when it is an https page on github.com, where pull requests are read
+    /// from; any other link in gh's answer is not opened.
+    static func testOnlyGitHubPagesAreOpened() throws {
+        let cases: [(String, Bool)] = [
+            ("https://github.com/acme/widgets/pull/1", true),
+            ("HTTPS://GitHub.com/acme/widgets/pull/2", true),
+            ("http://github.com/acme/widgets/pull/3", false),
+            ("https://github.com.evil.example/acme/widgets/pull/4", false),
+            ("https://notgithub.com/acme/widgets/pull/5", false),
+            ("https://github.com@evil.example/acme/widgets/pull/6", false),
+            ("file:///Applications/Calculator.app", false),
+            ("javascript:alert(1)", false)
+        ]
+        for (text, opens) in cases {
+            let url = URL(string: text)!
+            let pull = PullRequestInfo(number: 1, title: "Change", state: .open, checks: .none, review: .none, url: url, updatedAt: Date())
+            try expectEqual(pull.link, opens ? url : nil, "\(text) is \(opens ? "" : "not ")opened")
+        }
+    }
+
     /// gh is asked about the repository branches are proposed to: upstream when it is on GitHub, as in a fork,
     /// else origin. Remote URLs count as git reads them, url.<base>.insteadOf rewrites included. A repository
     /// on any other server has no pull requests, and gh is not started for it.
