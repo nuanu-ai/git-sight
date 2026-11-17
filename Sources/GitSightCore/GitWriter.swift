@@ -117,7 +117,40 @@ public struct GitWriter {
         }
     }
 
-    func run(_ write: GitWrite, in repositoryURL: URL) throws {}
+    func run(_ write: GitWrite, in repositoryURL: URL) throws {
+        let fail = { (message: String) in GitWriteError(command: write.commandLine, message: message) }
+        switch write {
+        case .push(let remote, let branch):
+            guard !remote.isEmpty, !remote.hasPrefix("-"), !branch.isEmpty else { throw fail("git would read \"\(remote)\" or \"\(branch)\" as something else.") }
+        case .removeWorktree(let path):
+            guard path.path.hasPrefix("/") else { throw fail("\(path.path) is not a full path.") }
+        case .deleteBranch(let name, let force, let expectedTip):
+            guard !name.isEmpty, !name.hasPrefix("-") else { throw fail("git would read \"\(name)\" as an option.") }
+            if force, let expectedTip {
+                // Read just before the delete: commits made since the branch was found merged must not go with it.
+                let tip = try? GitRunner().output(in: repositoryURL, ["rev-parse", "--verify", "--quiet", "refs/heads/\(name)^{commit}"])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard tip == expectedTip else { throw fail("\(name) has new commits since Git Sight found it merged, so it is kept.") }
+            }
+        }
+        let result: ProcessResult
+        do {
+            result = try ProcessRunner(
+                executable: GitRunner.executable,
+                arguments: write.arguments,
+                environment: Self.environment(),
+                workingDirectory: repositoryURL,
+                timeoutSeconds: 120,
+                label: "\(write.commandLine) in \(repositoryURL.path)",
+                errorDomain: "GitSight.GitWriter"
+            ).run()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw fail(error.localizedDescription)
+        }
+        guard result.status == 0 else { throw fail(Self.reason(in: result.standardError, status: result.status)) }
+    }
 
     /// The user's environment, as a terminal gives it to git: their SSH agent, GIT_SSH_COMMAND, HOME and settings.
     /// Left out are only the variables that point git at another repository, so a command changes the repository it
