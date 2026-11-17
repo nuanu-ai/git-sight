@@ -293,6 +293,57 @@ enum PullRequestIntegrationTests {
 
     /// A gh that can't be found, or that fails, as it does when it isn't logged in, is an error that says why
     /// in gh's own words: the first line it printed, with anything that looks like a token hidden.
+    /// GitHub's GraphQL endpoint answers a heavy list with 502, 503 or 504 now and then, and the same call goes
+    /// through a moment later: such a call is made once more. A gateway that keeps failing is reported after that
+    /// one retry, and any other failure, such as a login gh lacks, is reported at once.
+    static func testABadGatewayIsTriedOnceMore() throws {
+        let root = try makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let repository = fork(at: root, tracking: tracking(["feature"]))
+        let answer = root.appendingPathComponent("answer.json")
+        try list([entry(7, branch: "feature")]).write(to: answer, atomically: true, encoding: .utf8)
+
+        /// A gh that counts its calls and fails `failing` of them with `error`, then prints the answer.
+        func gh(_ name: String, failing: Int, error: String) throws -> (path: String, calls: () -> Int) {
+            let count = root.appendingPathComponent("\(name)-count")
+            let script = root.appendingPathComponent(name)
+            try """
+            #!/bin/sh
+            n=$(cat '\(count.path)' 2>/dev/null || echo 0)
+            n=$((n + 1))
+            echo "$n" > '\(count.path)'
+            if [ "$n" -le \(failing) ]; then echo '\(error)' >&2; exit 1; fi
+            cat '\(answer.path)'
+
+            """.write(to: script, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            return (script.path, { Int((try? String(contentsOf: count, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") ?? 0 })
+        }
+
+        let flaky = try gh("flaky", failing: 1, error: "HTTP 502: 502 Bad Gateway (https://api.github.com/graphql)")
+        let pulls = try PullRequestReader(gh: flaky.path).pullRequests(for: repository)
+        try expectEqual(pulls.mapValues(\.number), ["feature": 7], "a list that failed with a bad gateway once is read on the retry")
+        try expectEqual(flaky.calls(), 3, "the failed list is asked again once, then the other list once")
+
+        let down = try gh("down", failing: 99, error: "HTTP 504: Gateway Timeout (https://api.github.com/graphql)")
+        _ = try expectError(
+            .ghFailed(repository: "acme/widgets", status: 1, message: "HTTP 504: Gateway Timeout (https://api.github.com/graphql)"),
+            "a gateway that keeps failing is reported"
+        ) {
+            try PullRequestReader(gh: down.path).pullRequests(for: repository)
+        }
+        try expectEqual(down.calls(), 2, "a gateway that keeps failing is asked twice, not more")
+
+        let refused = try gh("refused", failing: 99, error: "HTTP 401: Bad credentials (https://api.github.com/graphql)")
+        _ = try expectError(
+            .ghFailed(repository: "acme/widgets", status: 1, message: "HTTP 401: Bad credentials (https://api.github.com/graphql)"),
+            "a refused login is reported"
+        ) {
+            try PullRequestReader(gh: refused.path).pullRequests(for: repository)
+        }
+        try expectEqual(refused.calls(), 1, "a refused login is not asked again")
+    }
+
     static func testMissingOrFailingGHIsAClearError() throws {
         let root = try makeRoot()
         defer { try? FileManager.default.removeItem(at: root) }
