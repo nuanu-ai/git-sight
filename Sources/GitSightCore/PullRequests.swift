@@ -142,8 +142,8 @@ public struct PullRequestReader {
             else { continue }
             let head = upstream[upstream.index(after: slash)...]
             let candidates = entries.filter { $0.headRefName == head && $0.headRepositoryOwner?.login.lowercased() == owner }
-            if let newest = candidates.max(by: { ($0.updatedAt, $0.number) < ($1.updatedAt, $1.number) }) {
-                pullRequests[branch.name] = newest.info
+            if let best = candidates.max(by: { $0.rank < $1.rank }) {
+                pullRequests[branch.name] = best.info
             }
         }
         return pullRequests
@@ -187,6 +187,12 @@ public struct PullRequestReader {
         let updatedAt: Date
         let statusCheckRollup: [Check]?
         let reviewDecision: String?
+
+        /// Open, a draft too, before merged or closed: a bot's comment can make an old merged one the last updated.
+        /// Then the last updated, then the later one.
+        var rank: (Int, Date, Int) {
+            (state == "OPEN" ? 1 : 0, updatedAt, number)
+        }
 
         var info: PullRequestInfo {
             PullRequestInfo(
