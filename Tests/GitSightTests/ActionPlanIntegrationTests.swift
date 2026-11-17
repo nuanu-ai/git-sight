@@ -21,7 +21,7 @@ enum ActionPlanIntegrationTests {
                 unpushedCommits: unpushed, upstreamGone: gone, isBase: name == "main", pushedTo: pushedTo
             )
         }
-        func repository(fork: Bool) -> RepositorySnapshot {
+        func repository(fork: Bool, mainAhead: Int = 0) -> RepositorySnapshot {
             RepositorySnapshot(
                 dirtyFileCount: 0, path: repositoryURL, name: "app",
                 worktrees: [
@@ -30,7 +30,7 @@ enum ActionPlanIntegrationTests {
                     worktree("detached", nil, detached: 1), worktree("headless", nil), worktree("fix", "fix/#12")
                 ],
                 branches: [
-                    branch("main", upstream: "origin/main"),
+                    branch("main", upstream: "origin/main", ahead: mainAhead, unpushed: mainAhead),
                     branch("new", upstream: nil, unpushed: 2),
                     branch("ahead", upstream: "team/fork/ahead", ahead: 2, unpushed: 2),
                     branch("behind", upstream: "origin/behind", ahead: 1, behind: 1, unpushed: 1),
@@ -52,17 +52,22 @@ enum ActionPlanIntegrationTests {
             try GitWriterIntegrationTests.unwrap(snapshot.places.first { $0.worktree?.name == folder }, "the worktree \(folder) is listed")
         }
         func refused<T>(_ result: Result<T, ActionUnavailable>) -> Bool {
-            if case .failure = result { return true }
-            return false
+            reason(result) != nil
+        }
+        func reason<T>(_ result: Result<T, ActionUnavailable>) -> String? {
+            if case .failure(let unavailable) = result { return unavailable.reason }
+            return nil
         }
 
         try expectEqual(try snapshot.pushPlan(for: place("new")).get().commandLines, ["git push -u origin refs/heads/new"], "a branch never pushed goes to origin under its full name")
         try expectEqual(try snapshot.pushPlan(for: place("new")).get().isDestructive, false, "a push removes nothing")
         try expectEqual(try snapshot.pushPlan(for: place("ahead")).get().steps, [.push(remote: "team/fork", branch: "ahead")], "a branch goes to the remote it was pushed to")
-        try expectEqual(refused(snapshot.pushPlan(for: try place("app"))), true, "the base branch is not pushed")
+        let unpushedMain = repository(fork: true, mainAhead: 1)
+        let mainPlace = try GitWriterIntegrationTests.unwrap(unpushedMain.places.first { $0.worktree?.isMain == true }, "the main worktree is listed")
+        try expectEqual(refused(unpushedMain.pushPlan(for: mainPlace)), true, "the base branch is not pushed, though the server lacks its commits")
         try expectEqual(refused(snapshot.pushPlan(for: try place("behind"))), true, "a branch behind its upstream is not pushed")
         try expectEqual(refused(snapshot.pushPlan(for: try place("synced"))), true, "a branch the server has whole is not pushed")
-        try expectEqual(refused(snapshot.pushPlan(for: try place("gone"))), true, "a branch whose upstream was deleted is not pushed")
+        try expectEqual(reason(snapshot.pushPlan(for: try place("gone")))?.contains("deleted"), true, "a branch whose upstream was deleted is not pushed, and the reason says so")
         try expectEqual(refused(snapshot.pushPlan(for: try place("headless"))), true, "a detached HEAD is not pushed")
 
         let headless = try place("headless")
@@ -79,14 +84,14 @@ enum ActionPlanIntegrationTests {
         try expectEqual(try snapshot.newPullRequestPage(for: place("fix"), pullRequest: nil).get().absoluteString, "https://github.com/org/app/compare/main...me:fix/%2312?expand=1", "a branch pushed without upstream is proposed, its name escaped")
         try expectEqual(try repository(fork: false).newPullRequestPage(for: place("synced"), pullRequest: nil).get().absoluteString, "https://github.com/me/app/compare/main...synced?expand=1", "a clone's branch is proposed by its name alone")
         try expectEqual(refused(snapshot.newPullRequestPage(for: try place("synced"), pullRequest: open)), true, "a branch with an open pull request gets no second one")
-        try expectEqual(refused(snapshot.newPullRequestPage(for: try place("ahead"), pullRequest: nil)), true, "a branch with commits the server lacks is pushed first")
+        try expectEqual(refused(snapshot.newPullRequestPage(for: try place("behind"), pullRequest: nil)), true, "a branch with commits the server lacks is pushed first")
         try expectEqual(refused(snapshot.newPullRequestPage(for: try place("new"), pullRequest: nil)), true, "a branch never pushed is pushed first")
         try expectEqual(refused(snapshot.newPullRequestPage(for: try place("app"), pullRequest: nil)), true, "the base branch is not proposed")
     }
 
-    /// Removing a leftover's worktree may delete its branch too: with -d where git sees the merge, with -D where only
-    /// its changes are in the base, as after a squash merge, and then only while the branch is still where it was
-    /// found merged. A branch that isn't merged is not offered.
+    /// Removing a leftover's worktree may delete its branch too: with -d where git sees the merge, in the branch's
+    /// upstream while that exists, else in HEAD; with -D where only its changes are in the base, as after a squash
+    /// merge, and then only while the branch is still where it was found merged. A branch that isn't merged is not offered.
     static func testALeftoverWorktreeGoesWithItsBranch() throws {
         let fixture = try GitWriterIntegrationTests.makeClone()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -101,17 +106,28 @@ enum ActionPlanIntegrationTests {
             try commit("\(name).txt", repositoryURL)
             try runGit(in: repositoryURL, ["push", "origin", name])
         }
+        // Merged with a merge commit, then deleted on the server: git branch -d falls back to HEAD.
+        try runGit(in: repositoryURL, ["checkout", "-b", "gone", "main"])
+        try commit("gone.txt", repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "gone"])
         try runGit(in: repositoryURL, ["checkout", "-b", "open", "main"])
         try commit("open.txt", repositoryURL)
         try runGit(in: repositoryURL, ["push", "-u", "origin", "open"])
         try runGit(in: repositoryURL, ["checkout", "main"])
-        try runGit(in: repositoryURL, ["merge", "--no-ff", "merged", "-m", "Merge merged"])
+        let start = try GitWriterIntegrationTests.unwrap(GitWriterIntegrationTests.ref(repositoryURL, "HEAD"), "main has a commit")
+        for name in ["merged", "gone"] {
+            try runGit(in: repositoryURL, ["merge", "--no-ff", name, "-m", "Merge \(name)"])
+        }
         for name in ["squashed", "late"] {
             try runGit(in: repositoryURL, ["merge", "--squash", name])
             try runGit(in: repositoryURL, ["commit", "-m", "Squash \(name)"])
         }
         try runGit(in: repositoryURL, ["push", "origin", "main"])
-        for name in ["merged", "squashed", "late", "open"] {
+        try runGit(in: repositoryURL, ["push", "origin", "--delete", "gone"])
+        try runGit(in: repositoryURL, ["fetch", "--prune"])
+        // The local main stays where it was: the merges are on the server, as after merging pull requests on GitHub.
+        try runGit(in: repositoryURL, ["reset", "-q", "--hard", start])
+        for name in ["merged", "gone", "squashed", "late", "open"] {
             try runGit(in: repositoryURL, ["worktree", "add", fixture.root.appendingPathComponent("wt-\(name)").path, name])
         }
 
@@ -125,7 +141,13 @@ enum ActionPlanIntegrationTests {
         try expectEqual(
             try snapshot.removalPlanDeletingBranch(for: merged.place)?.steps,
             [.removeWorktree(merged.worktree.path), .deleteBranch("merged", force: false)],
-            "a branch git sees merged is deleted with -d, after its worktree"
+            "a branch its upstream holds is deleted with -d, after its worktree, though HEAD lacks it"
+        )
+        let gone = try place("gone")
+        try expectEqual(
+            try snapshot.removalPlanDeletingBranch(for: gone.place)?.steps.last,
+            .deleteBranch("gone", force: true, expectedTip: gone.worktree.head),
+            "a merged branch whose upstream was deleted is compared with HEAD, which lacks it: -D"
         )
         let squashed = try place("squashed")
         let plan = try GitWriterIntegrationTests.unwrap(try snapshot.removalPlanDeletingBranch(for: squashed.place), "a squashed leftover is offered")
@@ -134,11 +156,11 @@ enum ActionPlanIntegrationTests {
             [.removeWorktree(squashed.worktree.path), .deleteBranch("squashed", force: true, expectedTip: squashed.worktree.head)],
             "a squash-merged branch is deleted with -D, pinned to the commit found merged"
         )
-        try expectEqual(plan.notes.contains { $0.contains("squash-merged into main") }, true, "the confirmation says why -D: \(plan.notes)")
+        try expectEqual(plan.notes.contains { $0.contains("squash merge") && $0.contains("-D") }, true, "the confirmation says why -D: \(plan.notes)")
         try GitWriter().run(plan)
         try expectEqual(FileManager.default.fileExists(atPath: squashed.worktree.path.path), false, "the worktree is removed")
         try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/squashed"), nil, "the squashed branch is deleted")
-        for name in ["main", "merged", "late", "open"] {
+        for name in ["main", "merged", "gone", "late", "open"] {
             try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/\(name)") != nil, true, "\(name) stays")
         }
 

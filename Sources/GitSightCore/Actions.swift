@@ -9,6 +9,9 @@ public struct ActionUnavailable: Error, Equatable {
     }
 }
 
+/// What the app may do with a place, each only where nothing is lost: it pushes what the server lacks and never the
+/// base branch, removes only a clean linked worktree, and deletes a branch only with that worktree, when the branch
+/// is a leftover, merged into the base and on the server.
 extension RepositorySnapshot {
     /// The remote a push of `branch` goes to: the one it was pushed to, else origin; nil without either.
     /// A remote's name may hold "/", so the longest that starts the branch it was pushed to is the one.
@@ -21,21 +24,135 @@ extension RepositorySnapshot {
 
     /// Pushing the place's branch, or why that doesn't apply.
     public func pushPlan(for place: WorkPlace) -> Result<ActionPlan, ActionUnavailable> {
-        .failure(ActionUnavailable("Not yet."))
+        guard let branch = place.branch else {
+            return .failure(ActionUnavailable(place.worktree == nil ? "There is no branch to push." : "HEAD is detached: there is no branch to push."))
+        }
+        if branch.isBase || branch.name == baseBranch {
+            return .failure(ActionUnavailable("\(branch.name) is the base branch. Git Sight doesn't push it."))
+        }
+        guard let remote = pushRemote(for: branch) else {
+            return .failure(ActionUnavailable("The repository has no remote to push to."))
+        }
+        if branch.upstreamGone {
+            return .failure(ActionUnavailable("\(branch.upstream ?? "Its branch on the server") was deleted, most likely after a merge."))
+        }
+        if branch.behind > 0 {
+            return .failure(ActionUnavailable("\(branch.upstream ?? "The server") has \(Self.counted(branch.behind, "commit")) this branch doesn't. Pull or rebase first."))
+        }
+        if let upstream = branch.upstream, branch.ahead == 0 {
+            return .failure(ActionUnavailable("Nothing to push: \(upstream) has every commit."))
+        }
+        if branch.upstream == nil, let pushedTo = branch.pushedTo, branch.unpushedCommits == 0 {
+            return .failure(ActionUnavailable("Nothing to push: \(pushedTo) has every commit."))
+        }
+        // -u points the upstream at the branch of the same name, which an upstream of another name stops being.
+        let moved = branch.upstream.flatMap { $0 == "\(remote)/\(branch.name)" ? nil : $0 }
+        return .success(ActionPlan(
+            title: "Push \(branch.name) to \(remote)",
+            repositoryURL: path,
+            steps: [.push(remote: remote, branch: branch.name)],
+            isDestructive: false,
+            notes: moved.map { ["Its upstream becomes \(remote)/\(branch.name) instead of \($0)."] } ?? []
+        ))
     }
 
     /// Removing the place's linked worktree, or why that doesn't apply.
     public func removalPlan(for place: WorkPlace) -> Result<ActionPlan, ActionUnavailable> {
-        .failure(ActionUnavailable("Not yet."))
+        guard let worktree = place.worktree else {
+            return .failure(ActionUnavailable("This branch has no worktree."))
+        }
+        if worktree.isMain || worktree.path.standardizedFileURL.path == path.standardizedFileURL.path {
+            return .failure(ActionUnavailable("This is the main worktree, which holds the repository."))
+        }
+        if worktree.dirtyFileCount > 0 {
+            return .failure(ActionUnavailable("\(Self.counted(worktree.dirtyFileCount, "file")) uncommitted. Commit or discard them first."))
+        }
+        if worktree.unpushedCommits > 0 {
+            return .failure(ActionUnavailable("\(Self.counted(worktree.unpushedCommits, "commit")) on no branch would be lost."))
+        }
+        return .success(ActionPlan(
+            title: "Remove worktree \(worktree.name)",
+            repositoryURL: path,
+            steps: [.removeWorktree(worktree.path)],
+            isDestructive: true,
+            notes: ["Files git ignores in it, such as build output, are deleted with it."]
+        ))
     }
 
-    /// The same removal, deleting the worktree's branch too; nil unless the branch is a leftover.
+    /// The same removal, deleting the worktree's branch too; nil unless the branch is a leftover. That takes -d, or -D
+    /// where git can't see the merge, as after a squash merge, which git is asked. -D deletes the branch only while it
+    /// is still at the commit found merged.
     public func removalPlanDeletingBranch(for place: WorkPlace) throws -> ActionPlan? {
-        nil
+        guard case .success(let removal) = removalPlan(for: place), let worktree = place.worktree, let tip = worktree.head,
+              let branch = place.branch, let base = baseBranch, hasRemote,
+              RepositoryScore.mergeWork(branches: branches, worktrees: worktrees).contains(where: { $0.branch.name == branch.name && $0.kind == .leftover })
+        else { return nil }
+        let seen = try gitSeesMerge(of: branch.name)
+        return ActionPlan(
+            title: "Remove worktree \(worktree.name) and branch \(branch.name)",
+            repositoryURL: path,
+            steps: removal.steps + [.deleteBranch(branch.name, force: !seen, expectedTip: seen ? nil : tip)],
+            isDestructive: true,
+            notes: removal.notes + (seen ? [] : [
+                "Every change of \(branch.name) is in \(base), as after a squash merge, but git branch -d can't see it merged, so -D deletes it."
+            ])
+        )
+    }
+
+    /// Whether `git branch -d` would take the branch here, as git decides it: its tip is in its upstream while that
+    /// exists, else in HEAD.
+    private func gitSeesMerge(of name: String) throws -> Bool {
+        let git = GitRunner()
+        let ref = "refs/heads/\(name)"
+        let line = try git.output(in: path, ["for-each-ref", "--format=%(refname)%1F%(upstream)%1F%(upstream:track)", ref])
+            .split(separator: "\n").map { $0.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init) }
+            .first { $0.first == ref }
+        let upstream = line.flatMap { $0.count == 3 && !$0[1].isEmpty && $0[2] != "[gone]" ? $0[1] : nil }
+        return try git.optionalOutput(in: path, ["merge-base", "--is-ancestor", ref, upstream ?? "HEAD"]) != nil
     }
 
     /// The GitHub page that opens a pull request of the place's branch into the base, or why that doesn't apply.
+    /// From a fork, the branch is named with its owner.
     public func newPullRequestPage(for place: WorkPlace, pullRequest: PullRequestInfo?) -> Result<URL, ActionUnavailable> {
-        .failure(ActionUnavailable("Not yet."))
+        guard let branch = place.branch else {
+            return .failure(ActionUnavailable(place.worktree == nil ? "There is no branch to propose." : "HEAD is detached: there is no branch to propose."))
+        }
+        guard let target = pullRequestRepository else {
+            return .failure(ActionUnavailable("The repository isn't on GitHub."))
+        }
+        guard let base = baseBranch else {
+            return .failure(ActionUnavailable("The repository has no base branch to propose it to."))
+        }
+        if branch.isBase || branch.name == base {
+            return .failure(ActionUnavailable("\(branch.name) is the base branch."))
+        }
+        if let pullRequest, pullRequest.state == .open || pullRequest.state == .draft {
+            return .failure(ActionUnavailable("Pull request #\(pullRequest.number) is already open."))
+        }
+        guard let pushedTo = branch.pushedTo, !branch.upstreamGone,
+              let remote = remotes.filter({ pushedTo.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count })
+        else {
+            return .failure(ActionUnavailable("Push the branch first."))
+        }
+        let unpushed = branch.upstream == nil ? branch.unpushedCommits : branch.ahead
+        if unpushed > 0 {
+            return .failure(ActionUnavailable("Push the branch first: \(Self.counted(unpushed, "commit")) \(unpushed == 1 ? "isn't" : "aren't") on the server."))
+        }
+        guard let head = remoteWebURLs[remote].flatMap(GitHubRepository.init(webURL:)) else {
+            return .failure(ActionUnavailable("\(remote) isn't on GitHub."))
+        }
+        let headBranch = String(pushedTo.dropFirst(remote.count + 1))
+        var page = URLComponents()
+        page.scheme = "https"
+        page.host = "github.com"
+        // The path setter escapes what a path can't hold, such as "#" or "%" in a branch's name.
+        page.path = "/\(target.owner)/\(target.name)/compare/\(base)..."
+            + (head.owner.lowercased() == target.owner.lowercased() ? headBranch : "\(head.owner):\(headBranch)")
+        page.queryItems = [URLQueryItem(name: "expand", value: "1")]
+        return page.url.map { .success($0) } ?? .failure(ActionUnavailable("The branch's name doesn't fit in a link."))
+    }
+
+    private static func counted(_ value: Int, _ noun: String) -> String {
+        "\(value) \(noun)\(value == 1 ? "" : "s")"
     }
 }
