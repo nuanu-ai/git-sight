@@ -189,7 +189,8 @@ enum RepositoryInspectorIntegrationTests {
             ("branch deletion keeps unmerged work", GitWriterIntegrationTests.testBranchDeletionKeepsUnmergedWork),
             ("writes stay in the repository they name", GitWriterIntegrationTests.testWritesStayInTheRepositoryTheyName),
             ("actions apply only where nothing is lost", ActionPlanIntegrationTests.testActionsApplyOnlyWhereNothingIsLost),
-            ("a leftover worktree goes with its branch", ActionPlanIntegrationTests.testALeftoverWorktreeGoesWithItsBranch)
+            ("a leftover worktree goes with its branch", ActionPlanIntegrationTests.testALeftoverWorktreeGoesWithItsBranch),
+            ("workspace sync runs the user's script", WorkspaceSyncIntegrationTests.testWorkspaceSyncRunsTheUsersScript)
         ] {
             await run(name: name, test, failures: &failures)
         }
