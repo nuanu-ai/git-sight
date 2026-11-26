@@ -27,7 +27,8 @@ enum ActionPlanIntegrationTests {
                 worktrees: [
                     worktree("app", "main", main: true), worktree("new", "new"), worktree("ahead", "ahead"), worktree("behind", "behind"),
                     worktree("synced", "synced"), worktree("gone", "gone"), worktree("dirty", "dirty", dirty: 2),
-                    worktree("detached", nil, detached: 1), worktree("headless", nil), worktree("fix", "fix/#12")
+                    worktree("detached", nil, detached: 1), worktree("headless", nil), worktree("fix", "fix/#12"),
+                    worktree("started", "started"), worktree("based", "based")
                 ],
                 branches: [
                     branch("main", upstream: "origin/main", ahead: mainAhead, unpushed: mainAhead),
@@ -37,7 +38,10 @@ enum ActionPlanIntegrationTests {
                     branch("synced", upstream: "origin/synced"),
                     branch("gone", upstream: "origin/gone", unpushed: 1, gone: true),
                     branch("dirty", upstream: "origin/dirty"),
-                    branch("fix/#12", upstream: nil, pushedTo: "origin/fix/#12")
+                    branch("fix/#12", upstream: nil, pushedTo: "origin/fix/#12"),
+                    // Started from the server's main, which git made their upstream; one has commits of its own.
+                    branch("started", upstream: "upstream/main", ahead: 1, unpushed: 1),
+                    branch("based", upstream: "upstream/main")
                 ],
                 remoteWebURLs: [
                     "origin": URL(string: "https://github.com/me/app")!,
@@ -65,6 +69,9 @@ enum ActionPlanIntegrationTests {
         let unpushedMain = repository(fork: true, mainAhead: 1)
         let mainPlace = try GitWriterIntegrationTests.unwrap(unpushedMain.places.first { $0.worktree?.isMain == true }, "the main worktree is listed")
         try expectEqual(refused(unpushedMain.pushPlan(for: mainPlace)), true, "the base branch is not pushed, though the server lacks its commits")
+        let started = try snapshot.pushPlan(for: place("started")).get()
+        try expectEqual(started.steps, [.push(remote: "origin", branch: "started")], "a branch started from upstream's main goes to origin, not to upstream")
+        try expectEqual(started.notes, ["Its upstream becomes origin/started instead of upstream/main."], "and the sheet says its upstream changes")
         try expectEqual(refused(snapshot.pushPlan(for: try place("behind"))), true, "a branch behind its upstream is not pushed")
         try expectEqual(refused(snapshot.pushPlan(for: try place("synced"))), true, "a branch the server has whole is not pushed")
         try expectEqual(reason(snapshot.pushPlan(for: try place("gone")))?.contains("deleted"), true, "a branch whose upstream was deleted is not pushed, and the reason says so")
@@ -87,6 +94,7 @@ enum ActionPlanIntegrationTests {
         try expectEqual(refused(snapshot.newPullRequestPage(for: try place("behind"), pullRequest: nil)), true, "a branch with commits the server lacks is pushed first")
         try expectEqual(refused(snapshot.newPullRequestPage(for: try place("new"), pullRequest: nil)), true, "a branch never pushed is pushed first")
         try expectEqual(refused(snapshot.newPullRequestPage(for: try place("app"), pullRequest: nil)), true, "the base branch is not proposed")
+        try expectEqual(refused(snapshot.newPullRequestPage(for: try place("based"), pullRequest: nil)), true, "a branch that only tracks the base is not proposed as the base itself")
     }
 
     /// Removing a leftover's worktree may delete its branch too: with -d where git sees the merge, in the branch's
