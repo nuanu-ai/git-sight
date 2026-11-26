@@ -336,6 +336,7 @@ private struct PlaceRow: View {
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
         .onTapGesture { model.select(place) }
+        .contextMenu { PlaceMenu(model: model, actions: PlaceActions(repository: repository, place: place, pullRequest: pullRequest)) }
         .id(place.id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
@@ -701,6 +702,7 @@ private struct SelectionHeader: View {
     let pullRequest: PullRequestInfo?
 
     var body: some View {
+        let actions = PlaceActions(repository: repository, place: place, pullRequest: pullRequest)
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 what
@@ -740,10 +742,18 @@ private struct SelectionHeader: View {
                     }
                     .help("Open in Terminal")
                     .accessibilityLabel("Open in Terminal")
+                    Button { Workspace.openInVSCode(worktree.path) } label: {
+                        Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    }
+                    .unavailable(actions.vsCode.reason, help: "Open in VS Code")
+                    .accessibilityLabel("Open in VS Code")
                 }
                 .buttonStyle(.borderless)
                 .textRole(.secondary)
                 .foregroundStyle(.secondary)
+            }
+            if actions.applies {
+                ActionRow(model: model, actions: actions)
             }
         }
         .padding(.horizontal, 16)
@@ -919,7 +929,7 @@ private struct GraphLegend: View {
 }
 
 /// Lays its views out in a row and wraps them onto the next line when the row is full, like words.
-private struct FlowLayout: Layout {
+struct FlowLayout: Layout {
     let spacing: CGFloat
     let lineSpacing: CGFloat
 

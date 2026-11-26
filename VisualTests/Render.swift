@@ -10,7 +10,7 @@ enum VisualRenderer {
     static func main() async throws {
         let arguments = CommandLine.arguments
         guard arguments.count >= 8, let width = Int(arguments[5]), let height = Int(arguments[6]) else {
-            print("Usage: render <out.png> <folder> <repository|-> <uncommitted|unpushed|detached|stash|unmerged|leftover|-> <width> <height> <light|dark> [diff] [prs]")
+            print("Usage: render <out.png> <folder> <repository|-> <uncommitted|unpushed|detached|stash|unmerged|leftover|-> <width> <height> <light|dark> [diff] [prs] [sheet]")
             exit(2)
         }
         let output = URL(fileURLWithPath: arguments[1])
@@ -40,14 +40,34 @@ enum VisualRenderer {
             }
         }
 
+        // "sheet" shows the confirmation of the selection's removal, its branch too where offered, else of its push.
+        // It is drawn alone: a sheet is a window of its own, which the capture of the main window leaves out.
+        var sheet: PendingAction?
+        if arguments.dropFirst(8).contains("sheet"), let repository = model.selectedRepository, let place = model.selectedPlace {
+            if case .success = repository.removalPlan(for: place) {
+                model.confirmRemoval(place, in: repository)
+            } else {
+                model.confirmPush(place, in: repository)
+            }
+            for _ in 0..<60 where model.pendingAction == nil { try await Task.sleep(for: .milliseconds(50)) }
+            if model.pendingAction?.withBranch != nil { model.pendingAction?.deletesBranch = true }
+            sheet = model.pendingAction
+        }
+
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: width, height: height),
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        window.contentViewController = NSHostingController(rootView: content(model, pullRequests: arguments.dropFirst(8).contains("prs")))
-        window.setContentSize(NSSize(width: width, height: height))
+        if let sheet {
+            let controller = NSHostingController(rootView: AnyView(ActionSheet(model: model, presented: sheet).textRole(.primary).background(.background)))
+            window.contentViewController = controller
+            window.setContentSize(controller.view.fittingSize)
+        } else {
+            window.contentViewController = NSHostingController(rootView: content(model, pullRequests: arguments.dropFirst(8).contains("prs")))
+            window.setContentSize(NSSize(width: width, height: height))
+        }
         window.orderFront(nil)
         try await Task.sleep(for: .milliseconds(1500))
 

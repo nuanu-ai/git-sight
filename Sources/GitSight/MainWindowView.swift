@@ -23,6 +23,10 @@ struct MainWindowView: View {
                     }
                 }
                 .searchable(text: $model.filter, placement: .sidebar, prompt: "Repository or branch")
+                .sheet(item: $model.pendingAction, onDismiss: model.cancelAction) { action in
+                    ActionSheet(model: model, presented: action)
+                        .textRole(.primary)
+                }
                 .navigationTitle(model.selectedRepository?.name ?? "Overview")
                 // macOS's 13 pt default reads too small for a window you scan at a glance.
                 .textRole(.primary)
@@ -70,7 +74,7 @@ private struct WorkspaceStateView: View {
             ContentUnavailableView {
                 Label("Where are your repositories?", systemImage: "folder.badge.questionmark")
             } description: {
-                Text("Git Sight finds every git repository in a folder and shows work that isn't on the server yet. It only reads and never changes anything.")
+                Text("Git Sight finds every git repository in a folder and shows work that isn't on the server yet. It only reads, unless you ask it to push or remove something and confirm the command.")
             } actions: {
                 Button("Choose Folder…", action: model.chooseRoot)
                     .buttonStyle(.borderedProminent)
@@ -281,6 +285,19 @@ private struct SidebarFooter: View {
                     .foregroundStyle(.orange)
                     .help(errorMessage)
             }
+            if let actionResult = model.actionResult {
+                // The last action, done: the list above already shows its effect.
+                Label("Done: \(actionResult)", systemImage: "checkmark.circle")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help("Done: \(actionResult)")
+            }
+            if let workspaceSyncError = model.workspaceSyncError {
+                Label("Couldn't sync workspaces", systemImage: "exclamationmark.triangle")
+                    .lineLimit(1)
+                    .foregroundStyle(.orange)
+                    .help("The VS Code workspaces weren't updated after the worktree changed:\n\(workspaceSyncError)")
+            }
             if let pullRequestError = model.pullRequestError {
                 // The badges shown are from the last time gh answered. Short, so the label fits the narrowest sidebar.
                 Label("Couldn't read PRs", systemImage: "exclamationmark.triangle")
@@ -423,6 +440,16 @@ struct FileRow: View {
 // MARK: - Read-only actions outside the app
 
 enum Workspace {
+    /// VS Code, where it is installed.
+    static var vsCode: URL? {
+        NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.microsoft.VSCode")
+    }
+
+    static func openInVSCode(_ url: URL) {
+        guard let vsCode else { return }
+        NSWorkspace.shared.open([url], withApplicationAt: vsCode, configuration: NSWorkspace.OpenConfiguration())
+    }
+
     static func reveal(_ url: URL) {
         NSWorkspace.shared.activateFileViewerSelecting([url])
     }
