@@ -13,10 +13,12 @@ public struct ActionUnavailable: Error, Equatable {
 /// base branch, removes only a clean linked worktree, and deletes a branch only with that worktree, when the branch
 /// is a leftover, merged into the base and on the server.
 extension RepositorySnapshot {
-    /// The remote a push of `branch` goes to: the one it was pushed to, else origin; nil without either.
-    /// A remote's name may hold "/", so the longest that starts the branch it was pushed to is the one.
+    /// The remote a push of `branch` goes to: the one it was pushed to, else origin; nil without either. A push sends
+    /// the branch to its own name, so it was pushed to the remote that holds that name: a branch started from
+    /// upstream/main, which git makes its upstream, goes to origin, not to the repository a fork proposes to.
+    /// A remote's name may hold "/".
     public func pushRemote(for branch: BranchSnapshot) -> String? {
-        if let pushedTo = branch.pushedTo, let remote = remotes.filter({ pushedTo.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count }) {
+        if let pushedTo = branch.pushedTo, let remote = remotes.first(where: { pushedTo == "\($0)/\(branch.name)" }) {
             return remote
         }
         return remotes.contains("origin") ? "origin" : nil
@@ -142,6 +144,9 @@ extension RepositorySnapshot {
             return .failure(ActionUnavailable("\(remote) isn't on GitHub."))
         }
         let headBranch = String(pushedTo.dropFirst(remote.count + 1))
+        if head.slug.lowercased() == target.slug.lowercased(), headBranch == base {
+            return .failure(ActionUnavailable("It tracks \(remote)/\(base) itself. Push it under its own name first."))
+        }
         var page = URLComponents()
         page.scheme = "https"
         page.host = "github.com"
