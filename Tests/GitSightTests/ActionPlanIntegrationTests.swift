@@ -63,7 +63,7 @@ enum ActionPlanIntegrationTests {
             return nil
         }
 
-        try expectEqual(try snapshot.pushPlan(for: place("new")).get().commandLines, ["git push -u origin refs/heads/new"], "a branch never pushed goes to origin under its full name")
+        try expectEqual(try snapshot.pushPlan(for: place("new")).get().commandLines, ["git push -u --no-follow-tags --recurse-submodules=check origin refs/heads/new:refs/heads/new"], "a branch never pushed goes to origin, named on both sides, nothing else along")
         try expectEqual(try snapshot.pushPlan(for: place("new")).get().isDestructive, false, "a push removes nothing")
         try expectEqual(try snapshot.pushPlan(for: place("ahead")).get().steps, [.push(remote: "team/fork", branch: "ahead")], "a branch goes to the remote it was pushed to")
         let unpushedMain = repository(fork: true, mainAhead: 1)

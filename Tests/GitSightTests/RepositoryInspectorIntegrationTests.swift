@@ -185,6 +185,7 @@ enum RepositoryInspectorIntegrationTests {
             ("a malformed pull request list is an error", PullRequestIntegrationTests.testMalformedAnswerIsAnError),
             ("a push publishes the branch and runs the user's hooks", GitWriterIntegrationTests.testPushPublishesTheBranchAndRunsTheUsersHooks),
             ("a push never forces over work on the server", GitWriterIntegrationTests.testPushNeverForcesOverWorkOnTheServer),
+            ("a push goes where the user's config sends it", GitWriterIntegrationTests.testAPushGoesWhereTheUsersConfigSendsIt),
             ("worktree removal keeps any changes", GitWriterIntegrationTests.testWorktreeRemovalKeepsAnyChanges),
             ("branch deletion keeps unmerged work", GitWriterIntegrationTests.testBranchDeletionKeepsUnmergedWork),
             ("writes stay in the repository they name", GitWriterIntegrationTests.testWritesStayInTheRepositoryTheyName),
