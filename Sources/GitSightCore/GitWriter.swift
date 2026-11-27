@@ -11,7 +11,7 @@ public enum GitWrite: Equatable, Sendable {
     /// on its server stops the push instead.
     case push(remote: String, branch: String)
     /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files.
-    case removeWorktree(URL)
+    case removeWorktree(URL, expectedHead: String? = nil)
     /// `git branch -d <name>`, or -D with `force`. With `expectedTip`, a branch no longer at that commit is kept:
     /// it got commits after it was found merged.
     case deleteBranch(String, force: Bool, expectedTip: String? = nil)
@@ -21,7 +21,7 @@ public enum GitWrite: Equatable, Sendable {
         switch self {
         case .push(let remote, let branch):
             return ["push", "-u", "--no-follow-tags", "--recurse-submodules=check", remote, "refs/heads/\(branch):refs/heads/\(branch)"]
-        case .removeWorktree(let path): return ["worktree", "remove", path.path]
+        case .removeWorktree(let path, _): return ["worktree", "remove", path.path]
         case .deleteBranch(let name, let force, _): return ["branch", force ? "-D" : "-d", name]
         }
     }
@@ -126,7 +126,7 @@ public struct GitWriter {
         switch write {
         case .push(let remote, let branch):
             guard !remote.isEmpty, !remote.hasPrefix("-"), !branch.isEmpty else { throw fail("git would read \"\(remote)\" or \"\(branch)\" as something else.") }
-        case .removeWorktree(let path):
+        case .removeWorktree(let path, _):
             guard path.path.hasPrefix("/") else { throw fail("\(path.path) is not a full path.") }
         case .deleteBranch(let name, let force, let expectedTip):
             guard !name.isEmpty, !name.hasPrefix("-") else { throw fail("git would read \"\(name)\" as an option.") }

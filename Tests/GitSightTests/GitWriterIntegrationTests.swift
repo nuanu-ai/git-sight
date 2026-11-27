@@ -188,6 +188,21 @@ enum GitWriterIntegrationTests {
         try expectEqual(ref(repositoryURL, "refs/heads/main") != nil, true, "main stays")
     }
 
+    /// A branch or remote name git would read as an option is refused before git runs; git's own error would be
+    /// another, and on another command could do something else.
+    static func testNamesGitWouldReadAsOptionsAreRefused() throws {
+        let fixture = try makeClone()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        for step in [GitWrite.push(remote: "--force", branch: "main"), .deleteBranch("-D", force: false), .removeWorktree(URL(string: "relative/folder")!)] {
+            do {
+                try GitWriter().run(ActionPlan(title: "", repositoryURL: fixture.repository, steps: [step], isDestructive: false))
+                throw TestFailure(description: "\(step.commandLine) must be refused")
+            } catch let error as GitWriteError {
+                try expectEqual(error.message.contains("git would read") || error.message.contains("not a full path"), true, "refused before git runs: \(error.message)")
+            }
+        }
+    }
+
     /// GIT_DIR and GIT_WORK_TREE left in the app's environment, say by a shell that started it, point git at another
     /// repository. A write changes the repository it names and no other.
     static func testWritesStayInTheRepositoryTheyName() throws {

@@ -8,9 +8,9 @@ enum ActionPlanIntegrationTests {
     /// a fork with its owner's name.
     static func testActionsApplyOnlyWhereNothingIsLost() throws {
         let repositoryURL = URL(fileURLWithPath: "/repos/app", isDirectory: true)
-        func worktree(_ folder: String, _ branch: String?, main: Bool = false, dirty: Int = 0, detached: Int = 0) -> WorktreeSnapshot {
+        func worktree(_ folder: String, _ branch: String?, main: Bool = false, at path: URL? = nil, dirty: Int = 0, detached: Int = 0) -> WorktreeSnapshot {
             WorktreeSnapshot(
-                path: main ? repositoryURL : URL(fileURLWithPath: "/repos/app.worktrees/\(folder)", isDirectory: true),
+                path: path ?? (main ? repositoryURL : URL(fileURLWithPath: "/repos/app.worktrees/\(folder)", isDirectory: true)),
                 name: folder, branch: branch, isMain: main, dirtyFileCount: dirty, lastActivity: Date(),
                 unpushedCommits: detached, head: String(repeating: "a", count: 40)
             )
@@ -28,7 +28,9 @@ enum ActionPlanIntegrationTests {
                     worktree("app", "main", main: true), worktree("new", "new"), worktree("ahead", "ahead"), worktree("behind", "behind"),
                     worktree("synced", "synced"), worktree("gone", "gone"), worktree("dirty", "dirty", dirty: 2),
                     worktree("detached", nil, detached: 1), worktree("headless", nil), worktree("fix", "fix/#12"),
-                    worktree("started", "started"), worktree("based", "based")
+                    worktree("started", "started"), worktree("based", "based"), worktree("my work", nil),
+                    // The main worktree by its path alone, and by its flag alone, as a symlinked folder may show it.
+                    worktree("alias", nil, at: repositoryURL), worktree("primary", nil, main: true, at: URL(fileURLWithPath: "/links/app", isDirectory: true))
                 ],
                 branches: [
                     branch("main", upstream: "origin/main", ahead: mainAhead, unpushed: mainAhead),
@@ -76,11 +78,16 @@ enum ActionPlanIntegrationTests {
         try expectEqual(refused(snapshot.pushPlan(for: try place("synced"))), true, "a branch the server has whole is not pushed")
         try expectEqual(reason(snapshot.pushPlan(for: try place("gone")))?.contains("deleted"), true, "a branch whose upstream was deleted is not pushed, and the reason says so")
         try expectEqual(refused(snapshot.pushPlan(for: try place("headless"))), true, "a detached HEAD is not pushed")
+        try expectEqual(refused(snapshot.pushPlan(for: try place("fix"))), true, "a branch pushed without upstream and nothing new is not pushed")
 
         let headless = try place("headless")
-        try expectEqual(try snapshot.removalPlan(for: headless).get().steps, [.removeWorktree(try GitWriterIntegrationTests.unwrap(headless.worktree, "a worktree").path)], "a clean linked worktree is removed")
+        let headlessWorktree = try GitWriterIntegrationTests.unwrap(headless.worktree, "a worktree")
+        try expectEqual(try snapshot.removalPlan(for: headless).get().steps, [.removeWorktree(headlessWorktree.path, expectedHead: headlessWorktree.head)], "a clean linked worktree is removed, pinned to its commit")
+        try expectEqual(try snapshot.removalPlan(for: place("my work")).get().commandLines, ["git worktree remove '/repos/app.worktrees/my work'"], "a path with a space is quoted as a terminal takes it")
         try expectEqual(try snapshot.removalPlan(for: headless).get().isDestructive, true, "removing a worktree is destructive")
         try expectEqual(refused(snapshot.removalPlan(for: try place("app"))), true, "the main worktree is never removed")
+        try expectEqual(refused(snapshot.removalPlan(for: try place("alias"))), true, "nor a worktree at the repository's own folder")
+        try expectEqual(refused(snapshot.removalPlan(for: try place("primary"))), true, "nor one git lists first, wherever it is")
         try expectEqual(refused(snapshot.removalPlan(for: try place("dirty"))), true, "a worktree with uncommitted files is not removed")
         try expectEqual(refused(snapshot.removalPlan(for: try place("detached"))), true, "a worktree with commits on no branch is not removed")
 
@@ -148,8 +155,8 @@ enum ActionPlanIntegrationTests {
         let merged = try place("merged")
         try expectEqual(
             try snapshot.removalPlanDeletingBranch(for: merged.place)?.steps,
-            [.removeWorktree(merged.worktree.path), .deleteBranch("merged", force: false)],
-            "a branch its upstream holds is deleted with -d, after its worktree, though HEAD lacks it"
+            [.removeWorktree(merged.worktree.path, expectedHead: merged.worktree.head), .deleteBranch("merged", force: false, expectedTip: merged.worktree.head)],
+            "a branch its upstream holds is deleted with -d, after its worktree, though HEAD lacks it; both pinned"
         )
         let gone = try place("gone")
         try expectEqual(
@@ -161,7 +168,7 @@ enum ActionPlanIntegrationTests {
         let plan = try GitWriterIntegrationTests.unwrap(try snapshot.removalPlanDeletingBranch(for: squashed.place), "a squashed leftover is offered")
         try expectEqual(
             plan.steps,
-            [.removeWorktree(squashed.worktree.path), .deleteBranch("squashed", force: true, expectedTip: squashed.worktree.head)],
+            [.removeWorktree(squashed.worktree.path, expectedHead: squashed.worktree.head), .deleteBranch("squashed", force: true, expectedTip: squashed.worktree.head)],
             "a squash-merged branch is deleted with -D, pinned to the commit found merged"
         )
         try expectEqual(plan.notes.contains { $0.contains("squash merge") && $0.contains("-D") }, true, "the confirmation says why -D: \(plan.notes)")
@@ -172,7 +179,7 @@ enum ActionPlanIntegrationTests {
             try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/\(name)") != nil, true, "\(name) stays")
         }
 
-        // An agent commits on the branch after the confirmation was drawn: the worktree, clean, goes; the branch stays.
+        // An agent commits on the branch after the confirmation was drawn: the worktree and the branch stay.
         let late = try place("late")
         let latePlan = try GitWriterIntegrationTests.unwrap(try snapshot.removalPlanDeletingBranch(for: late.place), "the late leftover is offered")
         try commit("late-more.txt", late.worktree.path)
@@ -181,8 +188,74 @@ enum ActionPlanIntegrationTests {
             try GitWriter().run(latePlan)
             throw TestFailure(description: "a branch with new commits must not be force-deleted")
         } catch let error as GitWriteError {
-            try expectEqual(error.completed, [latePlan.commandLines[0]], "the error says the worktree was removed before")
+            try expectEqual(error.completed, [], "nothing ran")
         }
         try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/late"), moved, "the branch keeps its new commit")
+        try expectEqual(FileManager.default.fileExists(atPath: late.worktree.path.appendingPathComponent("late-more.txt").path), true, "the worktree stays")
+        // -d is pinned too, though git would take this branch, merged in HEAD: it isn't at the commit planned.
+        try runGit(in: repositoryURL, ["branch", "stale-copy"])
+        let stale = ActionPlan(title: "", repositoryURL: repositoryURL, steps: [.deleteBranch("stale-copy", force: false, expectedTip: moved)], isDestructive: true)
+        do {
+            try GitWriter().run(stale)
+            throw TestFailure(description: "a branch not at the pinned commit must not be deleted")
+        } catch is GitWriteError {}
+        try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/stale-copy") != nil, true, "the branch not at the pinned commit stays")
+    }
+
+    /// A removal drawn for a clean worktree checks again when it runs, since an agent may have kept working: one
+    /// whose HEAD moved stays, and so does a detached one whose commits no branch holds any more. git's own
+    /// `worktree remove` would delete both, and with the worktree goes the only record of those commits.
+    static func testAStaleRemovalKeepsCommits() throws {
+        let fixture = try GitWriterIntegrationTests.makeClone()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try runGit(in: repositoryURL, ["branch", "temp"])
+        try runGit(in: repositoryURL, ["checkout", "temp"])
+        try GitWriterIntegrationTests.commit("temp.txt", in: repositoryURL)
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        let movedURL = fixture.root.appendingPathComponent("moved")
+        let heldURL = fixture.root.appendingPathComponent("held")
+        try runGit(in: repositoryURL, ["worktree", "add", "--detach", movedURL.path, "main"])
+        try runGit(in: repositoryURL, ["worktree", "add", "--detach", heldURL.path, "temp"])
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        func plan(_ name: String) throws -> ActionPlan {
+            let place = try GitWriterIntegrationTests.unwrap(snapshot.places.first { $0.worktree?.name == name }, "the worktree \(name) is listed")
+            return try snapshot.removalPlan(for: place).get()
+        }
+        let movedPlan = try plan("moved")
+        let heldPlan = try plan("held")
+
+        try GitWriterIntegrationTests.commit("agent.txt", in: movedURL)
+        try runGit(in: repositoryURL, ["branch", "-D", "temp"])
+        for (name, plan) in [("moved", movedPlan), ("held", heldPlan)] {
+            do {
+                try GitWriter().run(plan)
+                throw TestFailure(description: "the stale removal of \(name) must not run")
+            } catch is GitWriteError {}
+        }
+        try expectEqual(FileManager.default.fileExists(atPath: movedURL.appendingPathComponent("agent.txt").path), true, "a worktree with a new commit stays")
+        try expectEqual(FileManager.default.fileExists(atPath: heldURL.appendingPathComponent("temp.txt").path), true, "a worktree whose commits only it holds now stays")
+    }
+
+    /// The confirmation names what git ignores in a worktree, since `worktree remove` deletes it too: a .env, a
+    /// scratch folder holding a repository of its own.
+    static func testARemovalNamesWhatGitIgnores() throws {
+        let fixture = try GitWriterIntegrationTests.makeClone()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try ".env\nscratch/\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", ".gitignore"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Ignore"])
+        let worktreeURL = fixture.root.appendingPathComponent("agent")
+        try runGit(in: repositoryURL, ["worktree", "add", "-b", "agent", worktreeURL.path])
+        try "SECRET=1\n".write(to: worktreeURL.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        let nestedURL = worktreeURL.appendingPathComponent("scratch/experiment")
+        try FileManager.default.createDirectory(at: nestedURL, withIntermediateDirectories: true)
+        try runGit(in: nestedURL, ["init", "-q"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let worktree = try GitWriterIntegrationTests.unwrap(snapshot.worktrees.first { $0.name == "agent" }, "the worktree is listed")
+        try expectEqual(worktree.dirtyFileCount, 0, "ignored files leave the worktree clean")
+        try expectEqual(try snapshot.ignoredFiles(in: worktree), [".env", "scratch/"], "the files and folders git ignores there are named")
     }
 }

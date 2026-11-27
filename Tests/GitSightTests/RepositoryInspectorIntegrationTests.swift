@@ -189,6 +189,9 @@ enum RepositoryInspectorIntegrationTests {
             ("worktree removal keeps any changes", GitWriterIntegrationTests.testWorktreeRemovalKeepsAnyChanges),
             ("branch deletion keeps unmerged work", GitWriterIntegrationTests.testBranchDeletionKeepsUnmergedWork),
             ("writes stay in the repository they name", GitWriterIntegrationTests.testWritesStayInTheRepositoryTheyName),
+            ("names git would read as options are refused", GitWriterIntegrationTests.testNamesGitWouldReadAsOptionsAreRefused),
+            ("a stale removal keeps commits", ActionPlanIntegrationTests.testAStaleRemovalKeepsCommits),
+            ("a removal names what git ignores", ActionPlanIntegrationTests.testARemovalNamesWhatGitIgnores),
             ("actions apply only where nothing is lost", ActionPlanIntegrationTests.testActionsApplyOnlyWhereNothingIsLost),
             ("a leftover worktree goes with its branch", ActionPlanIntegrationTests.testALeftoverWorktreeGoesWithItsBranch),
             ("workspace sync runs the user's script", WorkspaceSyncIntegrationTests.testWorkspaceSyncRunsTheUsersScript)

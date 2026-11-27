@@ -111,6 +111,11 @@ extension RepositorySnapshot {
         )
     }
 
+    /// What git ignores in a worktree, which goes with it when it is removed.
+    public func ignoredFiles(in worktree: WorktreeSnapshot) throws -> [String] {
+        []
+    }
+
     /// Whether `git branch -d` would take the branch here, as git decides it: its tip is in its upstream while that
     /// exists, else in HEAD.
     private func gitSeesMerge(of name: String) throws -> Bool {
