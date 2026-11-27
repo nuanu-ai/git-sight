@@ -4,8 +4,11 @@ import Foundation
 /// git would refuse as non-fast-forward fails, a worktree with changes stays, and an unmerged branch goes only with
 /// `deleteBranch(force: true)`, which the app plans only for a branch it found merged by its changes.
 public enum GitWrite: Equatable, Sendable {
-    /// `git push -u <remote> refs/heads/<branch>`. The full name, because a branch may be called "+x", which as a
-    /// bare refspec would force the push, and may share its name with a tag.
+    /// `git push -u --no-follow-tags --recurse-submodules=check <remote> refs/heads/<branch>:refs/heads/<branch>`.
+    /// Both sides named in full: a branch may be called "+x", which as a bare refspec forces the push, and a refspec
+    /// naming only its source takes its destination, and a "+", from the remote's push config. No tags go along, and
+    /// no submodule is pushed, whatever push.followTags and push.recurseSubmodules say; a submodule commit missing
+    /// on its server stops the push instead.
     case push(remote: String, branch: String)
     /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files.
     case removeWorktree(URL)
@@ -16,7 +19,8 @@ public enum GitWrite: Equatable, Sendable {
     /// The arguments after `git`, exactly as they run.
     public var arguments: [String] {
         switch self {
-        case .push(let remote, let branch): return ["push", "-u", remote, "refs/heads/\(branch)"]
+        case .push(let remote, let branch):
+            return ["push", "-u", "--no-follow-tags", "--recurse-submodules=check", remote, "refs/heads/\(branch):refs/heads/\(branch)"]
         case .removeWorktree(let path): return ["worktree", "remove", path.path]
         case .deleteBranch(let name, let force, _): return ["branch", force ? "-D" : "-d", name]
         }
@@ -83,13 +87,13 @@ public struct GitWriteError: Error, Equatable, LocalizedError {
 public struct GitWriter {
     public init() {}
 
-    /// Pushes a branch to the remote it was pushed to, else origin, and makes that its upstream. Never forced:
-    /// git refuses a push that would drop commits on the server.
+    /// Pushes a branch to the remote `pushRemote` names and makes that its upstream, in the worktree that has the branch
+    /// checked out. Never forced: git refuses a push that would drop commits on the server.
     public func push(branch: BranchSnapshot, in repository: RepositorySnapshot) throws {
-        guard let remote = repository.pushRemote(for: branch) else {
+        guard let push = repository.pushCommand(for: branch) else {
             throw GitWriteError(command: "git push", message: "\(repository.name) has no remote to push \(branch.name) to.")
         }
-        try run(.push(remote: remote, branch: branch.name), in: repository.path)
+        try run(push.write, in: push.folder)
     }
 
     /// Removes a linked worktree's folder and git's record of it. git refuses one with changes or untracked files.
@@ -154,9 +158,14 @@ public struct GitWriter {
 
     /// The user's environment, as a terminal gives it to git: their SSH agent, GIT_SSH_COMMAND, HOME and settings.
     /// Left out are only the variables that point git at another repository, so a command changes the repository it
-    /// runs in and no other. git may not stop to ask for a password: nobody could type it.
+    /// runs in and no other. git may not stop to ask for a password: nobody could type it. An app opened from the
+    /// Finder gets a PATH without Homebrew's folders, where hooks find git-lfs, node and the like; they go last.
     static func environment(_ inherited: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
-        inherited.filter { !repositoryVariables.contains($0.key) }.merging(["GIT_TERMINAL_PROMPT": "0"]) { _, new in new }
+        var environment = inherited.filter { !repositoryVariables.contains($0.key) }
+        let path = (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").map(String.init)
+        environment["PATH"] = (path + ["/opt/homebrew/bin", "/usr/local/bin"].filter { !path.contains($0) }).joined(separator: ":")
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        return environment
     }
 
     /// `git rev-parse --local-env-vars`, less the ones that carry settings.

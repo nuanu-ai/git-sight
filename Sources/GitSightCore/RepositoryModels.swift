@@ -257,8 +257,12 @@ public struct RepositorySnapshot: Equatable {
     public let remoteWebURL: URL?
     /// Every remote's page on the web, by remote name; origin's is also `remoteWebURL`.
     public let remoteWebURLs: [String: URL]
-    /// The names of the remotes in the repository's config, sorted. A name may hold "/".
+    /// The names of the remotes with a URL in the repository's config, sorted. A name may hold "/".
     public let remotes: [String]
+    /// remote.pushDefault: where `git push` sends a branch without a pushRemote of its own.
+    public let pushDefault: String?
+    /// branch.<name>.pushRemote, by branch name.
+    public let branchPushRemotes: [String: String]
     public let lastActivity: Date?
     public let hasRemote: Bool
     /// The branch work is merged into, e.g. "main"; nil when the repository has none to tell.
@@ -282,6 +286,8 @@ public struct RepositorySnapshot: Equatable {
         remoteWebURL: URL? = nil,
         remoteWebURLs: [String: URL] = [:],
         remotes: [String] = [],
+        pushDefault: String? = nil,
+        branchPushRemotes: [String: String] = [:],
         lastActivity: Date? = nil,
         hasRemote: Bool = true,
         baseBranch: String? = nil,
@@ -301,6 +307,8 @@ public struct RepositorySnapshot: Equatable {
         self.remoteWebURL = remoteWebURL
         self.remoteWebURLs = remoteWebURLs
         self.remotes = remotes
+        self.pushDefault = pushDefault
+        self.branchPushRemotes = branchPushRemotes
         self.lastActivity = lastActivity
         self.hasRemote = hasRemote
         self.baseBranch = baseBranch

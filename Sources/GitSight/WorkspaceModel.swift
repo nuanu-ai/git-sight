@@ -802,7 +802,7 @@ final class WorkspaceModel {
     func confirmPush(_ place: WorkPlace, in repository: RepositorySnapshot) {
         guard !isRunningAction, case .success(let plan) = repository.pushPlan(for: place) else { return }
         actionRequestID = nil
-        present(PendingAction(plan: plan, withBranch: nil))
+        present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: nil))
     }
 
     /// Asks to remove a place's worktree, offering its branch too when that is a leftover. Whether git itself
@@ -816,7 +816,7 @@ final class WorkspaceModel {
                 try? repository.removalPlanDeletingBranch(for: place)
             }.value
             guard let self, self.actionRequestID == id, !self.isRunningAction, self.selectedPath == repository.path else { return }
-            self.present(PendingAction(plan: plan, withBranch: withBranch ?? nil))
+            self.present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: withBranch ?? nil))
         }
     }
 
@@ -854,8 +854,8 @@ final class WorkspaceModel {
             case .failure(let error):
                 self.actionError = error.localizedDescription
             }
-            self.pullRequestsAfterAction.insert(plan.repositoryURL)
-            self.repositoriesChanged([plan.repositoryURL])
+            self.pullRequestsAfterAction.insert(action.repositoryURL)
+            self.repositoriesChanged([action.repositoryURL])
             guard plan.changesWorktrees, let root else { return }
             let sync = await Task.detached(priority: .utility) { Result { try WorkspaceSync.run(under: root) } }.value
             switch sync {

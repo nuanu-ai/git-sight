@@ -46,7 +46,10 @@ public struct RepositoryInspector {
             stashes: stashes,
             remoteWebURL: config.urls["origin"].flatMap(webURL(from:)),
             remoteWebURLs: config.urls.compactMapValues(webURL(from:)),
-            remotes: config.remotes.sorted(),
+            // A remote has a URL; a global remote.origin.prune alone names no remote of this repository.
+            remotes: config.urls.keys.sorted(),
+            pushDefault: config.pushDefault,
+            branchPushRemotes: config.pushRemotes,
             lastActivity: lastActivity,
             hasRemote: hasRemote,
             baseBranch: base?.name,
@@ -174,13 +177,18 @@ public struct RepositoryInspector {
     }
 
     /// What inspect reads from config, in one call: the filters to turn off, the remotes, each remote's URL as
-    /// git remote get-url gives it, and whether core.bare may make the repository bare.
-    private typealias Config = (filtersOff: [(key: String, value: String)], remotes: Set<String>, urls: [String: String], mayBeBare: Bool)
+    /// git remote get-url gives it, whether core.bare may make the repository bare, and where `git push` goes:
+    /// remote.pushDefault and each branch's pushRemote.
+    private typealias Config = (
+        filtersOff: [(key: String, value: String)], remotes: Set<String>, urls: [String: String], mayBeBare: Bool,
+        pushDefault: String?, pushRemotes: [String: String]
+    )
 
     private func config(in worktreeURL: URL) throws -> Config {
         // "<scope>\0<key>\n<value>\0" for each entry; a key set with no value has no newline.
         let output = try git.optionalOutput(in: worktreeURL, [
-            "config", "-z", "--show-scope", "--get-regexp", #"^(filter\..*\.(clean|smudge|process|required)|remote\..+\..+|url\..+\.insteadof|core\.bare)$"#
+            "config", "-z", "--show-scope", "--get-regexp",
+            #"^(filter\..*\.(clean|smudge|process|required)|remote\..+\..+|remote\.pushdefault|branch\..+\.pushremote|url\..+\.insteadof|core\.bare)$"#
         ]) ?? ""
         let tokens = output.split(separator: "\0", omittingEmptySubsequences: false)
         var drivers: Set<String> = []
@@ -188,13 +196,20 @@ public struct RepositoryInspector {
         var urls: [String: String] = [:]
         var rewrites: [(base: String, prefix: String)] = []
         var mayBeBare = false
+        var pushDefault: String?
+        var pushRemotes: [String: String] = [:]
         for index in stride(from: 0, to: tokens.count - 1, by: 2) {
             let entry = tokens[index + 1].split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
             let key = entry[0]
             let value = entry.count > 1 ? String(entry[1]) : nil
             // "<section>.<subsection>.<name>", where the subsection may be empty or contain dots.
             let subsection = key.split(separator: ".", omittingEmptySubsequences: false).dropFirst().dropLast().joined(separator: ".")
-            if key.hasPrefix("filter.") {
+            // Listed system, global, then local: the last one set wins, as git takes it.
+            if key == "remote.pushdefault" {
+                pushDefault = value
+            } else if key.hasPrefix("branch.") {
+                pushRemotes[subsection] = value
+            } else if key.hasPrefix("filter.") {
                 if tokens[index] != "global", tokens[index] != "system" { drivers.insert(subsection) }
             } else if key.hasPrefix("remote.") {
                 remotes.insert(subsection)
@@ -214,7 +229,7 @@ public struct RepositoryInspector {
             ["clean", "smudge", "process"].map { (key: "filter.\(driver).\($0)", value: "") }
                 + [(key: "filter.\(driver).required", value: "false")]
         }
-        return (filtersOff, remotes, urls.mapValues(rewritten), mayBeBare)
+        return (filtersOff, remotes, urls.mapValues(rewritten), mayBeBare, pushDefault, pushRemotes)
     }
 
     /// Uncommitted files of one worktree; untracked files have status "?".

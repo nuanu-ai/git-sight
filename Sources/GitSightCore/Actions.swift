@@ -13,15 +13,25 @@ public struct ActionUnavailable: Error, Equatable {
 /// base branch, removes only a clean linked worktree, and deletes a branch only with that worktree, when the branch
 /// is a leftover, merged into the base and on the server.
 extension RepositorySnapshot {
-    /// The remote a push of `branch` goes to: the one it was pushed to, else origin; nil without either. A push sends
-    /// the branch to its own name, so it was pushed to the remote that holds that name: a branch started from
-    /// upstream/main, which git makes its upstream, goes to origin, not to the repository a fork proposes to.
-    /// A remote's name may hold "/".
+    /// The remote a push of `branch` goes to; nil without one. Where the user's config sends `git push`: the branch's
+    /// pushRemote, else remote.pushDefault. Else the remote it was pushed to: a push sends the branch to its own name,
+    /// so that is the remote holding that name, and a branch started from upstream/main, which git makes its upstream,
+    /// goes to origin, not to the repository a fork proposes to. Else origin. A remote's name may hold "/".
     public func pushRemote(for branch: BranchSnapshot) -> String? {
+        if let configured = [branchPushRemotes[branch.name], pushDefault].compactMap({ $0 }).first(where: remotes.contains) {
+            return configured
+        }
         if let pushedTo = branch.pushedTo, let remote = remotes.first(where: { pushedTo == "\($0)/\(branch.name)" }) {
             return remote
         }
         return remotes.contains("origin") ? "origin" : nil
+    }
+
+    /// What a push of `branch` runs, and where: in the worktree that has the branch checked out, so a pre-push hook
+    /// checks the code being pushed, else in the repository.
+    func pushCommand(for branch: BranchSnapshot) -> (folder: URL, write: GitWrite)? {
+        guard let remote = pushRemote(for: branch) else { return nil }
+        return (worktrees.first { $0.branch == branch.name }?.path ?? path, .push(remote: remote, branch: branch.name))
     }
 
     /// Pushing the place's branch, or why that doesn't apply.
@@ -32,7 +42,7 @@ extension RepositorySnapshot {
         if branch.isBase || branch.name == baseBranch {
             return .failure(ActionUnavailable("\(branch.name) is the base branch. Git Sight doesn't push it."))
         }
-        guard let remote = pushRemote(for: branch) else {
+        guard let push = pushCommand(for: branch), case .push(let remote, _) = push.write else {
             return .failure(ActionUnavailable("The repository has no remote to push to."))
         }
         if branch.upstreamGone {
@@ -51,8 +61,8 @@ extension RepositorySnapshot {
         let moved = branch.upstream.flatMap { $0 == "\(remote)/\(branch.name)" ? nil : $0 }
         return .success(ActionPlan(
             title: "Push \(branch.name) to \(remote)",
-            repositoryURL: path,
-            steps: [.push(remote: remote, branch: branch.name)],
+            repositoryURL: push.folder,
+            steps: [push.write],
             isDestructive: false,
             notes: moved.map { ["Its upstream becomes \(remote)/\(branch.name) instead of \($0)."] } ?? []
         ))

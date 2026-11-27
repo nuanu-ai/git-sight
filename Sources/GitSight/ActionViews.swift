@@ -5,6 +5,8 @@ import SwiftUI
 /// An action waiting for the user's go-ahead in the confirmation sheet.
 struct PendingAction: Identifiable {
     let id = UUID()
+    /// The repository read again once the commands ran; a push runs in the branch's worktree.
+    let repositoryURL: URL
     let plan: ActionPlan
     /// The same, deleting the worktree's branch too; offered only for a leftover.
     let withBranch: ActionPlan?
