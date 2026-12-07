@@ -3,6 +3,11 @@ import Foundation
 /// The user's own script that keeps their VS Code workspaces in step with their worktrees, run after git-sight adds
 /// or removes one: `<root>/.workspaces/sync_workspaces.py` under the folder git-sight looks in.
 public enum WorkspaceSync {
+    /// The command `run` runs, as the confirmation shows it; nil when the folder has no such script.
+    public static func command(under rootURL: URL) -> String? {
+        nil
+    }
+
     /// Runs the script with `python3 -I`, isolated from the folder's own modules and Python's environment variables;
     /// false when the folder has no such script.
     @discardableResult
