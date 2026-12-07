@@ -58,15 +58,18 @@ enum PullRequestIntegrationTests {
         try "initial\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
         try runGit(in: repositoryURL, ["add", "tracked.txt"])
         try runGit(in: repositoryURL, ["commit", "-m", "Initial"])
-        for (name, url) in [("origin", "git@github.com:Me/widgets.git"), ("upstream", "https://github.com/acme/widgets.git"), ("gitlab", "git@gitlab.com:me/widgets.git")] {
+        for (name, url) in [
+            ("origin", "git@github.com:Me/widgets.git"), ("upstream", "https://github.com/acme/widgets.git"), ("gitlab", "git@gitlab.com:me/widgets.git"),
+            ("team/fork", "git@github.com:Team/widgets.git")
+        ] {
             try runGit(in: repositoryURL, ["remote", "add", name, url])
         }
-        for name in ["local-only", "feature/x", "fx", "direct", "elsewhere"] {
+        for name in ["local-only", "feature/x", "fx", "direct", "elsewhere", "teamwork"] {
             try runGit(in: repositoryURL, ["branch", name])
         }
         for (branch, remote, head) in [
             ("main", "upstream", "main"), ("feature/x", "origin", "feature/x"), ("fx", "origin", "feature/y"),
-            ("direct", "upstream", "direct"), ("elsewhere", "gitlab", "elsewhere")
+            ("direct", "upstream", "direct"), ("elsewhere", "gitlab", "elsewhere"), ("teamwork", "team/fork", "teamwork")
         ] {
             try runGit(in: repositoryURL, ["config", "branch.\(branch).remote", remote])
             try runGit(in: repositoryURL, ["config", "branch.\(branch).merge", "refs/heads/\(head)"])
@@ -78,13 +81,14 @@ enum PullRequestIntegrationTests {
             entry(7, branch: "feature/x", owner: "stranger", updated: "2026-11-09T09:00:00Z"),
             entry(4, branch: "feature/y", owner: "me"),
             entry(5, branch: "direct", owner: "acme"),
-            entry(6, branch: "elsewhere", owner: "me")
+            entry(6, branch: "elsewhere", owner: "me"),
+            entry(8, branch: "teamwork", owner: "team")
         ]))
 
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         let pulls = try PullRequestReader(gh: gh.path).pullRequests(for: snapshot)
 
-        try expectEqual(pulls.mapValues(\.number), ["feature/x": 3, "fx": 4, "direct": 5], "each pushed branch gets the pull request of its own head")
+        try expectEqual(pulls.mapValues(\.number), ["feature/x": 3, "fx": 4, "direct": 5, "teamwork": 8], "each pushed branch gets the pull request of its own head, on a remote whose name holds a slash too")
     }
 
     /// A branch pushed without -u has no upstream, but origin holds a branch of its name: that is where it was
