@@ -35,12 +35,20 @@ Repositories are sorted by weight: size × age × risk. Size is files for uncomm
 - **Live.** An FSEvents watcher rereads only the repository that changed. Edits, commits and stashes show up within a second, and repositories touched in the last 15 minutes move up under "Live now".
 - **Files and diffs.** Click a row in the graph and its files open under it. Click a file and its diff opens below.
 - **Pull requests.** A branch pushed to GitHub shows the pull request of the branch it tracks there: its number, whether it is open, a draft, merged or closed, how its checks went and what review decided. Click it to open the pull request. A fork asks its `upstream` remote, a clone `origin`. They are read with the [GitHub CLI](https://cli.github.com), which has to be installed and logged in (`brew install gh`, `gh auth login`): with a scan, at most every four minutes, and on ⇧⌘R.
+- **Actions.** Under the selection, and in each row's context menu: open the worktree in VS Code, open or create its branch's pull request on GitHub, push the branch, remove the worktree. A push or a removal first shows the exact commands and runs only on Run; removing a merged leftover's worktree can delete its branch too. A button that doesn't apply says why in its tooltip. If the chosen folder has `.workspaces/sync_workspaces.py`, it runs with `python3 -I` after a worktree goes, to update your VS Code workspaces; the sheet lists it with the commands.
 - **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do; a branch's request links its pull request. It always asks the agent to wait for your go-ahead before deleting anything.
 - **Readable.** ⌘+ and ⌘− scale all text, the graph included.
 
-## Read-only, and it means it
+## Read-only, unless you click
 
-Every git call runs with `--no-optional-locks`, hooks pointed at `/dev/null`, fsmonitor and signature checks off, and `GIT_*` variables stripped from the environment. Filter drivers from a repository's own config are switched off; diffs go through plumbing with `--no-ext-diff --no-textconv`, so the index is never rewritten. Squash merges are found by comparing files, not by test-merging, which would write objects. A repository's config cannot make git-sight run a program. Pull requests come from `gh pr list`, which only reads from GitHub. Integration tests plant hooks, fsmonitor daemons, signing programs, filters and diff drivers, and check that none of them fire and the index stays as it was.
+Reading never changes a repository. Every git call that reads runs with `--no-optional-locks`, hooks pointed at `/dev/null`, fsmonitor and signature checks off, and `GIT_*` variables stripped from the environment. Filter drivers from a repository's own config are switched off; diffs go through plumbing with `--no-ext-diff --no-textconv`, so the index is never rewritten. Squash merges are found by comparing files, not by test-merging, which would write objects. A repository's config cannot make git-sight run a program. Pull requests come from `gh pr list`, which only reads from GitHub. Integration tests plant hooks, fsmonitor daemons, signing programs, filters and diff drivers, and check that none of them fire and the index stays as it was.
+
+Writing happens only on a click, after a sheet shows the exact commands, and only these:
+
+- `git push -u --no-follow-tags --recurse-submodules=check <remote> refs/heads/<branch>:refs/heads/<branch>`, in the worktree that has the branch, to the remote `git push` would pick (the branch's pushRemote, `remote.pushDefault`, the remote holding the branch's name, else origin). Both sides are named, so no push refspec in your config can force it or send it elsewhere, and no tags or submodules go along.
+- `git worktree remove <path>`, and with it, for a merged leftover, `git branch -d <branch>`.
+
+Nothing is forced: git rejects a push that would drop commits on the server and keeps a worktree with changes. The one exception is `git branch -D` for a branch git-sight found merged by its changes, as a squash merge leaves it; the sheet says so. Just before running, git-sight checks again: a worktree whose HEAD moved, or whose detached commits no branch holds any more, stays, and a branch no longer at the commit found merged stays. The sheet names what git ignores in a worktree, since it goes with the folder. The main worktree, the base branch and a branch behind its upstream are never offered. These run as your own git would: your hooks run, pre-push included, and your config and SSH agent apply; Homebrew's folders are added to PATH for them. git's error is shown with credentials and tokens hidden.
 
 ## Build
 
@@ -59,6 +67,8 @@ python3 Scripts/make_demo_workspace.py  # a folder of made-up repositories, one 
 python3 Scripts/generate_icon.py && iconutil -c icns Artifacts/AppIcon.iconset -o Resources/AppIcon.icns  # redraw the icon; needs Pillow
 sh Scripts/render_window.sh window.png .build/DemoWorkspace search-api unmerged 1360 860 light
 sh Scripts/render_window.sh prs.png .build/DemoWorkspace search-api unmerged 1360 860 dark prs  # the repository alone, with made-up pull requests
+sh Scripts/render_window.sh sheet.png .build/DemoWorkspace search-api leftover 600 400 light sheet  # the confirmation sheet alone
+sh Scripts/actions_e2e.sh               # push, a rejected push, a worktree removal and the sync script, on a throwaway repository
 ```
 
 `swift test` needs Xcode, so the tests are a plain executable. Every test lands red first, then green with the mutants it killed named in the commit. See [CONTRIBUTING.md](CONTRIBUTING.md).

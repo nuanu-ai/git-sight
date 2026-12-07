@@ -2,7 +2,7 @@
 
 ## Product promises
 
-Tests protect behavior that a user can observe. For git-sight those promises include finding repositories and abandoned work, reporting their state accurately, and never modifying a repository.
+Tests protect behavior that a user can observe. For git-sight those promises include finding repositories and abandoned work, reporting their state accurately, and never modifying a repository except through an action the user clicked and confirmed, which is never forced.
 
 A test must answer four questions before it is added or changed:
 
