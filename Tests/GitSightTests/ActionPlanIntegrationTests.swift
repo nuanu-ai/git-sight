@@ -192,6 +192,22 @@ enum ActionPlanIntegrationTests {
         }
         try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/late"), moved, "the branch keeps its new commit")
         try expectEqual(FileManager.default.fileExists(atPath: late.worktree.path.appendingPathComponent("late-more.txt").path), true, "the worktree stays")
+        // inspect reads the branches, and judges their merges, before it lists the worktrees: an agent's commit in
+        // between leaves the worktree ahead of the tip that was judged. No deletion is offered then, so no plan can
+        // delete the commit nobody checked.
+        let raced = RepositorySnapshot(
+            dirtyFileCount: snapshot.dirtyFileCount, path: snapshot.path, name: snapshot.name, currentBranch: snapshot.currentBranch,
+            worktrees: snapshot.worktrees.map { worktree in
+                worktree.name != "wt-late" ? worktree : WorktreeSnapshot(
+                    path: worktree.path, name: worktree.name, branch: worktree.branch, isMain: worktree.isMain,
+                    dirtyFileCount: 0, lastActivity: worktree.lastActivity, head: moved
+                )
+            },
+            branches: snapshot.branches, stashes: snapshot.stashes, remoteWebURL: snapshot.remoteWebURL, remoteWebURLs: snapshot.remoteWebURLs,
+            remotes: snapshot.remotes, hasRemote: snapshot.hasRemote, baseBranch: snapshot.baseBranch, baseRef: snapshot.baseRef
+        )
+        let racedPlace = try GitWriterIntegrationTests.unwrap(raced.places.first { $0.worktree?.name == "wt-late" }, "the raced worktree is listed")
+        try expectEqual(try raced.removalPlanDeletingBranch(for: racedPlace), nil, "a worktree ahead of the branch tip that was judged offers no deletion")
         // -d is pinned too, though git would take this branch, merged in HEAD: it isn't at the commit planned.
         try runGit(in: repositoryURL, ["branch", "stale-copy"])
         let stale = ActionPlan(title: "", repositoryURL: repositoryURL, steps: [.deleteBranch("stale-copy", force: false, expectedTip: moved)], isDestructive: true)
