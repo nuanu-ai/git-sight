@@ -71,8 +71,9 @@ public struct BranchSnapshot: Equatable {
     public let unmergedCommits: Int
     /// No history in common with the base, like a gh-pages branch: neither merged nor unfinished.
     public let isUnrelated: Bool
-    /// The remote branch this one was pushed to, as "<remote>/<branch>": its upstream, else the branch of its
-    /// name on origin when origin holds one, as `git push origin <branch>` leaves it; nil when on no remote.
+    /// The remote branch this one was pushed to, as "<remote>/<branch>": its upstream, unless that is a line it was only
+    /// started from, such as origin/main after `git checkout -b fix origin/main`; else the branch of its name on origin
+    /// when origin holds one, as `git push origin <branch>` leaves it; nil when on no remote.
     public let pushedTo: String?
     /// The commit the branch was at when it was read, and its merge judged; nil for a branch made by hand that names none.
     public let tip: String?
@@ -92,7 +93,8 @@ public struct BranchSnapshot: Equatable {
         isBase: Bool = false,
         unmergedCommits: Int = 0,
         isUnrelated: Bool = false,
-        pushedTo: String? = nil,
+        // Left out, it is the upstream; .some(nil) says it was pushed nowhere.
+        pushedTo: String?? = nil,
         tip: String? = nil,
         pushedAhead: Int? = nil,
         pushedBehind: Int? = nil

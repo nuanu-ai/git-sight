@@ -529,17 +529,17 @@ public struct RepositoryInspector {
 
     /// Local branches, the branch work is merged into, whether there is a stash, and the branch HEAD names,
     /// from one for-each-ref. Each branch reads: name, commit, symref, HEAD mark, upstream, date, track,
-    /// upstream's full name.
+    /// upstream's full name, and the upstream's name on its remote.
     private func refs(in repositoryURL: URL) throws -> (branches: [[String]], lines: [Base], hasStash: Bool, head: (name: String, commit: String)?) {
         // Of remote branches only those a base can be: a repository may hold thousands.
         let remoteRefs = ["upstream", "origin"].flatMap { remote in
             (["HEAD", "main", "master"] + Self.integrationNames).map { "refs/remotes/\(remote)/\($0)" }
         }
-        let format = "%(refname)%1F%(objectname)%1F%(symref)%1F%(HEAD)%1F%(upstream:short)%1F%(committerdate:iso-strict)%1F%(upstream:track)%1F%(upstream)%1E"
+        let format = "%(refname)%1F%(objectname)%1F%(symref)%1F%(HEAD)%1F%(upstream:short)%1F%(committerdate:iso-strict)%1F%(upstream:track)%1F%(upstream)%1F%(upstream:remoteref)%1E"
         let output = try git.output(in: repositoryURL, ["for-each-ref", "--sort=refname", "--format=\(format)", "refs/heads", "refs/stash"] + remoteRefs)
         let records = try Self.records(output).map { record in
             let fields = Self.fields(record)
-            guard fields.count >= 8 else { throw Self.parseError(record) }
+            guard fields.count >= 9 else { throw Self.parseError(record) }
             return fields
         }
         let listed = Dictionary(records.map { ($0[0], $0) }) { first, _ in first }
@@ -648,11 +648,38 @@ public struct RepositoryInspector {
         let merges = try base.map { base in
             try self.merges(of: counted.filter { $0.unmerged > 0 }.map { (ref: $0.fields[0], commit: $0.fields[1]) }, into: base, in: repositoryURL)
         } ?? [:]
-        // `git push origin <branch>` sets no upstream; the branch of its name on origin is where it went.
-        let withoutUpstream = hasRemote ? counted.filter { $0.fields[4].isEmpty }.map { "refs/remotes/origin/\($0.name)" } : []
-        let onOrigin = withoutUpstream.isEmpty ? [] : Set(try git.output(in: repositoryURL, ["for-each-ref", "--format=%(refname)"] + withoutUpstream)
-            .split(separator: "\n").map(String.init))
-        return (counted.map { branch in
+        // Where each branch was pushed. Its upstream, when that is the branch of its name on a remote, or one of another
+        // name it was pushed to; not a line it was only started from, which git makes the upstream of
+        // `git checkout -b fix origin/main`. Else the branch of its name on origin, as `git push origin <branch>`
+        // leaves it without an upstream. Else nowhere.
+        let lineNames = Set(["main", "master"] + Self.integrationNames + lines.map(\.name))
+        let pushedToUpstream = counted.map { branch -> Bool in
+            let fields = branch.fields
+            guard fields[7].hasPrefix("refs/remotes/"), fields[8].hasPrefix("refs/heads/") else { return false }
+            let remoteBranch = String(fields[8].dropFirst("refs/heads/".count))
+            return remoteBranch == branch.name || !lineNames.contains(remoteBranch)
+        }
+        // One listing of origin's branches, not an argument per branch: a repository may have thousands.
+        let onOrigin = hasRemote && pushedToUpstream.contains(false)
+            ? Set(try git.output(in: repositoryURL, ["for-each-ref", "--format=%(refname)", "refs/remotes/origin/"]).split(separator: "\n").map(String.init))
+            : []
+        let pushedTo = zip(counted, pushedToUpstream).map { branch, toUpstream -> String? in
+            if toUpstream { return branch.fields[4] }
+            return onOrigin.contains("refs/remotes/origin/\(branch.name)") ? "origin/\(branch.name)" : nil
+        }
+        // Counted against where it was pushed: the upstream's track, or for a branch of its name on origin, one rev-list.
+        let pushedCounts = try counted.indices.map { index -> (ahead: Int, behind: Int) in
+            let fields = counted[index].fields
+            if pushedToUpstream[index] { return (Self.trackCount("ahead", in: fields[6]), Self.trackCount("behind", in: fields[6])) }
+            guard pushedTo[index] != nil else { return (0, 0) }
+            let counts = try git.output(in: repositoryURL, [
+                "rev-list", "--left-right", "--count", "\(fields[0])...refs/remotes/origin/\(counted[index].name)", "--"
+            ]).split(whereSeparator: \.isWhitespace).compactMap { Int($0) }
+            guard counts.count == 2 else { throw Self.parseError(fields[0]) }
+            return (counts[0], counts[1])
+        }
+        return (counted.indices.map { index in
+            let branch = counted[index]
             let fields = branch.fields
             return BranchSnapshot(
                 name: branch.name,
@@ -666,8 +693,10 @@ public struct RepositoryInspector {
                 isBase: branch.isBase,
                 unmergedCommits: merges[fields[0]] == .squashed ? 0 : branch.unmerged,
                 isUnrelated: merges[fields[0]] == .unrelated,
-                pushedTo: onOrigin.contains("refs/remotes/origin/\(branch.name)") ? "origin/\(branch.name)" : nil,
-                tip: fields[1].isEmpty ? nil : fields[1]
+                pushedTo: .some(pushedTo[index]),
+                tip: fields[1].isEmpty ? nil : fields[1],
+                pushedAhead: pushedCounts[index].ahead,
+                pushedBehind: pushedCounts[index].behind
             )
         }, base)
     }

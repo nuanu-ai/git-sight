@@ -16,9 +16,10 @@ enum ActionPlanIntegrationTests {
             )
         }
         func branch(_ name: String, upstream: String?, ahead: Int = 0, behind: Int = 0, unpushed: Int = 0, gone: Bool = false, pushedTo: String? = nil) -> BranchSnapshot {
-            BranchSnapshot(
+            let pushed: String? = pushedTo ?? upstream
+            return BranchSnapshot(
                 name: name, upstream: upstream, ahead: ahead, behind: behind, lastCommitDate: Date(), hasWorktree: true,
-                unpushedCommits: unpushed, upstreamGone: gone, isBase: name == "main", pushedTo: pushedTo
+                unpushedCommits: unpushed, upstreamGone: gone, isBase: name == "main", pushedTo: pushed
             )
         }
         func repository(fork: Bool, mainAhead: Int = 0) -> RepositorySnapshot {
@@ -74,6 +75,7 @@ enum ActionPlanIntegrationTests {
         let started = try snapshot.pushPlan(for: place("started")).get()
         try expectEqual(started.steps, [.push(remote: "origin", branch: "started")], "a branch started from upstream's main goes to origin, not to upstream")
         try expectEqual(started.notes, ["Its upstream becomes origin/started instead of upstream/main."], "and the sheet says its upstream changes")
+        try expectEqual(try snapshot.pushPlan(for: place("based")).get().steps, [.push(remote: "origin", branch: "based")], "level with the main it tracks, it is still a first push under its own name")
         try expectEqual(refused(snapshot.pushPlan(for: try place("behind"))), true, "a branch behind its upstream is not pushed")
         try expectEqual(refused(snapshot.pushPlan(for: try place("synced"))), true, "a branch the server has whole is not pushed")
         try expectEqual(reason(snapshot.pushPlan(for: try place("gone")))?.contains("deleted"), true, "a branch whose upstream was deleted is not pushed, and the reason says so")

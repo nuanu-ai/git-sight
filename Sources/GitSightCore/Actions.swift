@@ -45,17 +45,19 @@ extension RepositorySnapshot {
         guard let push = pushCommand(for: branch), case .push(let remote, _) = push.write else {
             return .failure(ActionUnavailable("The repository has no remote to push to."))
         }
-        if branch.upstreamGone {
-            return .failure(ActionUnavailable("\(branch.upstream ?? "Its branch on the server") was deleted, most likely after a merge."))
-        }
-        if branch.behind > 0 {
-            return .failure(ActionUnavailable("\(branch.upstream ?? "The server") has \(Self.counted(branch.behind, "commit")) this branch doesn't. Pull or rebase first."))
-        }
-        if let upstream = branch.upstream, branch.ahead == 0 {
-            return .failure(ActionUnavailable("Nothing to push: \(upstream) has every commit."))
-        }
-        if branch.upstream == nil, let pushedTo = branch.pushedTo, branch.unpushedCommits == 0 {
-            return .failure(ActionUnavailable("Nothing to push: \(pushedTo) has every commit."))
+        // Measured against where the push goes. A branch not yet there, as one started from origin/main is, is a first
+        // push, whatever git counts against its upstream; one there by another way git checks as it pushes.
+        let target = "\(remote)/\(branch.name)"
+        if branch.pushedTo == target {
+            if branch.upstreamGone, branch.upstream == target {
+                return .failure(ActionUnavailable("\(target) was deleted, most likely after a merge."))
+            }
+            if branch.pushedBehind > 0 {
+                return .failure(ActionUnavailable("\(target) has \(Self.counted(branch.pushedBehind, "commit")) this branch doesn't. Pull or rebase first."))
+            }
+            if branch.pushedAhead == 0 {
+                return .failure(ActionUnavailable("Nothing to push: \(target) has every commit."))
+            }
         }
         // -u points the upstream at the branch of the same name, which an upstream of another name stops being.
         let moved = branch.upstream.flatMap { $0 == "\(remote)/\(branch.name)" ? nil : $0 }
@@ -153,7 +155,7 @@ extension RepositorySnapshot {
         else {
             return .failure(ActionUnavailable("Push the branch first."))
         }
-        let unpushed = branch.upstream == nil ? branch.unpushedCommits : branch.ahead
+        let unpushed = branch.pushedAhead
         if unpushed > 0 {
             return .failure(ActionUnavailable("Push the branch first: \(Self.counted(unpushed, "commit")) \(unpushed == 1 ? "isn't" : "aren't") on the server."))
         }
