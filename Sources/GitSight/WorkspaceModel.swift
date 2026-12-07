@@ -50,7 +50,7 @@ final class WorkspaceModel {
     private(set) var isRunningAction = false
     /// Why the action in the sheet failed, in git's words; the sheet stays open to show it.
     private(set) var actionError: String?
-    /// What the last action did, said in the sidebar's footer for a while.
+    /// What the last action did, said in the sidebar's footer until the next one.
     private(set) var actionResult: String?
     /// Why the user's sync script failed after a worktree went. The worktree stays gone.
     private(set) var workspaceSyncError: String?
@@ -812,12 +812,19 @@ final class WorkspaceModel {
         guard !isRunningAction, case .success(let plan) = repository.removalPlan(for: place) else { return }
         let id = UUID()
         actionRequestID = id
+        let root = rootURL
         Task { [weak self] in
-            let (withBranch, ignored) = await Task.detached(priority: .userInitiated) {
-                (try? repository.removalPlanDeletingBranch(for: place), place.worktree.flatMap { try? repository.ignoredFiles(in: $0) })
+            let (withBranch, ignored, sync) = await Task.detached(priority: .userInitiated) {
+                (
+                    try? repository.removalPlanDeletingBranch(for: place),
+                    place.worktree.flatMap { try? repository.ignoredFiles(in: $0) },
+                    root.flatMap { WorkspaceSync.command(under: $0) }
+                )
             }.value
-            guard let self, self.actionRequestID == id, !self.isRunningAction, self.selectedPath == repository.path else { return }
-            self.present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: withBranch ?? nil, ignoredFiles: ignored))
+            guard let self, self.actionRequestID == id, !self.isRunningAction, self.selectedPath == repository.path, self.rootURL == root else { return }
+            self.present(PendingAction(
+                repositoryURL: repository.path, plan: plan, withBranch: withBranch ?? nil, ignoredFiles: ignored, syncCommand: sync
+            ))
         }
     }
 
@@ -835,8 +842,8 @@ final class WorkspaceModel {
     }
 
     /// Runs the confirmed commands off the main thread. On success the sheet closes; on failure it stays, with git's
-    /// words. Either way the repository is read again, since a plan may stop halfway, then its pull requests; after a
-    /// worktree change the user's sync script runs, and its failure undoes nothing.
+    /// words. Either way the repository is read again, since a plan may stop halfway, then its pull requests. Once the
+    /// worktree is gone, the sync script the sheet showed runs; its failure undoes nothing.
     func runAction() {
         guard let action = pendingAction, !isRunningAction, actionError == nil else { return }
         let plan = action.chosen
@@ -848,29 +855,25 @@ final class WorkspaceModel {
             let result = await Task.detached(priority: .userInitiated) { Result { try GitWriter().run(plan) } }.value
             guard let self else { return }
             self.isRunningAction = false
+            // A removal is a plan's first step, so anything done means the worktree is gone.
+            let removed: Bool
             switch result {
             case .success:
                 self.pendingAction = nil
-                self.showResult(plan.title)
+                self.actionResult = plan.title
+                removed = plan.changesWorktrees
             case .failure(let error):
                 self.actionError = error.localizedDescription
+                removed = plan.changesWorktrees && (error as? GitWriteError)?.completed.isEmpty == false
             }
             self.pullRequestsAfterAction.insert(action.repositoryURL)
             self.repositoriesChanged([action.repositoryURL])
-            guard plan.changesWorktrees, let root else { return }
+            guard removed, action.syncCommand != nil, let root else { return }
             let sync = await Task.detached(priority: .utility) { Result { try WorkspaceSync.run(under: root) } }.value
             switch sync {
             case .success: self.workspaceSyncError = nil
             case .failure(let error): self.workspaceSyncError = error.localizedDescription
             }
-        }
-    }
-
-    private func showResult(_ text: String) {
-        actionResult = text
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            if self?.actionResult == text { self?.actionResult = nil }
         }
     }
 

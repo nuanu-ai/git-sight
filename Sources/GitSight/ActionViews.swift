@@ -12,10 +12,16 @@ struct PendingAction: Identifiable {
     let withBranch: ActionPlan?
     /// What git ignores in the worktree a removal deletes; nil when it couldn't be read.
     var ignoredFiles: [String]? = nil
+    /// The user's workspace sync script, run after a removal; nil without one. Shown with the commands, and run only
+    /// if it was shown.
+    var syncCommand: String? = nil
     var deletesBranch = false
 
     /// What Run runs.
     var chosen: ActionPlan { deletesBranch ? withBranch ?? plan : plan }
+
+    /// Every command Run runs, in order: the plan's, then the sync script.
+    var commandLines: [String] { chosen.commandLines + [syncCommand].compactMap { $0 } }
 
     /// What the commands alone don't say: the plan's notes, and for a removal what goes with the folder unasked.
     var notes: [String] {
@@ -125,7 +131,7 @@ struct ActionRow: View {
     }
 
     private func label(_ title: String, systemImage: String) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 4) {
             Image(systemName: systemImage)
                 .frame(width: 16)
             Text(title)
@@ -202,7 +208,7 @@ struct ActionSheet: View {
                 .disabled(model.isRunningAction || model.actionError != nil)
             }
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(plan.commandLines, id: \.self) { line in
+                ForEach(action.commandLines, id: \.self) { line in
                     Text(verbatim: line)
                         .monospaced()
                         .fixedSize(horizontal: false, vertical: true)
@@ -212,7 +218,7 @@ struct ActionSheet: View {
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
-            .accessibilityLabel("Commands: \(plan.commandLines.joined(separator: ", then "))")
+            .accessibilityLabel("Commands: \(action.commandLines.joined(separator: ", then "))")
             if !action.notes.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(action.notes, id: \.self) { note in
@@ -223,6 +229,7 @@ struct ActionSheet: View {
                 .textRole(.secondary)
                 .foregroundStyle(.secondary)
             }
+            // It pushes the buttons down, but only once Run is done: Run is then disabled, and Cancel moves with it.
             if let error = model.actionError {
                 ScrollView {
                     Text(verbatim: error)

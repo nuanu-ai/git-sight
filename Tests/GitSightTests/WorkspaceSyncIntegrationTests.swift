@@ -44,9 +44,9 @@ enum WorkspaceSyncIntegrationTests {
 
         try """
         import sys
+        sys.stderr.write("hint: try again\\n")
         for n in range(20):
             sys.stderr.write(f"\\x1b[2mstep {n}\\x1b[0m\\n")
-        sys.stderr.write("hint: try again\\n")
         sys.stderr.write("ValueError: no workspace for repos, token ghp_abc123DEF\\n")
         sys.stderr.write("fatal: unable to access 'https://me:p@ss@github.com/o/r.git/?access_token=s3cr3t&x=1'\\n")
         sys.stderr.write("error: hook said ghp_abc123DEF npm_abcdefghijklmnopqrstuvwxyz0123456789 sk-ant-api03-abcDEF_123 xoxb-1-abc AKIAABCDEFGHIJKLMNOP glrt-abcdefghij0123456789\\n")

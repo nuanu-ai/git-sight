@@ -3,22 +3,28 @@ import Foundation
 /// The user's own script that keeps their VS Code workspaces in step with their worktrees, run after git-sight adds
 /// or removes one: `<root>/.workspaces/sync_workspaces.py` under the folder git-sight looks in.
 public enum WorkspaceSync {
+    private static let python = "/usr/bin/python3"
+
     /// The command `run` runs, as the confirmation shows it; nil when the folder has no such script.
     public static func command(under rootURL: URL) -> String? {
-        nil
+        script(under: rootURL).map { "\(python) -I \($0.path)" }
+    }
+
+    private static func script(under rootURL: URL) -> URL? {
+        let scriptURL = rootURL.appendingPathComponent(".workspaces/sync_workspaces.py")
+        return FileManager.default.fileExists(atPath: scriptURL.path) ? scriptURL : nil
     }
 
     /// Runs the script with `python3 -I`, isolated from the folder's own modules and Python's environment variables;
-    /// false when the folder has no such script.
+    /// false when the folder has no such script. It gets the environment git writes with: the script runs git, and a
+    /// GIT_DIR left in the app's environment would point that at one repository.
     @discardableResult
     public static func run(under rootURL: URL) throws -> Bool {
-        let scriptURL = rootURL.appendingPathComponent(".workspaces/sync_workspaces.py")
-        guard FileManager.default.fileExists(atPath: scriptURL.path) else { return false }
-        let label = "python3 -I \(scriptURL.path)"
+        guard let scriptURL = script(under: rootURL), let label = command(under: rootURL) else { return false }
         let result = try ProcessRunner(
-            executable: "/usr/bin/python3",
+            executable: python,
             arguments: ["-I", scriptURL.path],
-            environment: ProcessInfo.processInfo.environment,
+            environment: GitWriter.environment(),
             workingDirectory: rootURL,
             timeoutSeconds: 60,
             label: label,

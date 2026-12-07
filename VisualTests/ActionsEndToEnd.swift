@@ -31,6 +31,9 @@ enum ActionsEndToEnd {
         try git(app, "config", "user.name", "Test User")
         try git(app, "config", "user.email", "test@example.com")
         try commit(app, "readme.txt")
+        try ".env\n".write(to: app.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try git(app, "add", ".gitignore")
+        try git(app, "commit", "-q", "-m", "Ignore .env")
         try git(app, "remote", "add", "origin", origin.path)
         try git(app, "push", "-q", "-u", "origin", "main")
         // Merged into main on the server, and checked out in worktrees: leftovers.
@@ -43,6 +46,7 @@ enum ActionsEndToEnd {
             try git(app, "push", "-q", "origin", "main")
             try git(app, "worktree", "add", "-q", url.path, name)
         }
+        try "SECRET=1\n".write(to: done.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
         // Never pushed, and one the server has moved on from.
         try git(app, "checkout", "-q", "-b", "feature")
         try commit(app, "feature.txt")
@@ -74,7 +78,7 @@ enum ActionsEndToEnd {
 
         // Push: the sheet shows the command, Run pushes it with the hook, the snapshot follows.
         model.confirmPush(try place { $0.branchName == "feature" }, in: try unwrap(model.selectedRepository, "open"))
-        check(model.pendingAction?.plan.commandLines == ["git push -u origin refs/heads/feature"], "the push sheet shows the exact command: \(model.pendingAction?.plan.commandLines ?? [])")
+        check(model.pendingAction?.commandLines == ["git push -u --no-follow-tags --recurse-submodules=check origin refs/heads/feature:refs/heads/feature"], "the push sheet shows the exact command: \(model.pendingAction?.plan.commandLines ?? [])")
         model.runAction()
         try await until("the push finishes") { !model.isRunningAction }
         check(model.pendingAction == nil && model.actionError == nil, "a push that works closes the sheet: \(model.actionError ?? "")")
@@ -101,7 +105,11 @@ enum ActionsEndToEnd {
         try await until("the removal is ready to confirm") { model.pendingAction != nil }
         check(model.pendingAction?.branchName == "done", "the sheet offers to delete the leftover's branch too")
         model.pendingAction?.deletesBranch = true
-        check(model.pendingAction?.chosen.commandLines == ["git worktree remove \(done.path)", "git branch -d done"], "with it, the exact commands: \(model.pendingAction?.chosen.commandLines ?? [])")
+        check(
+            model.pendingAction?.commandLines == ["git worktree remove \(done.path)", "git branch -d done", "/usr/bin/python3 -I \(script.path)"],
+            "with it, the exact commands, the sync script last: \(model.pendingAction?.commandLines ?? [])"
+        )
+        check(model.pendingAction?.notes == ["Deleted with it, as git ignores them: .env."], "the sheet names what git ignores there: \(model.pendingAction?.notes ?? [])")
         model.runAction()
         try await until("the removal and the sync finish") { !model.isRunningAction && FileManager.default.fileExists(atPath: syncMarker.path) }
         check(!FileManager.default.fileExists(atPath: done.path), "the worktree's folder is gone")
@@ -112,6 +120,22 @@ enum ActionsEndToEnd {
             model.selectedRepository.map { !$0.worktrees.contains { $0.name == "done" } } ?? false
         }
         check(model.workspaceSyncError == nil, "a working sync script reports nothing")
+
+        // A removal git refuses, as the worktree got a new file since the sheet opened, runs no sync script.
+        model.confirmRemoval(try place { $0.worktree?.name == "spare" }, in: try unwrap(model.selectedRepository, "open"))
+        try await until("the refused removal is ready") { model.pendingAction != nil }
+        let late = spare.appendingPathComponent("late.txt")
+        try "new\n".write(to: late, atomically: true, encoding: .utf8)
+        model.runAction()
+        try await until("the refused removal finishes") { !model.isRunningAction }
+        check(model.actionError?.contains("worktree remove") == true && FileManager.default.fileExists(atPath: late.path), "git refuses a worktree with a new file, which stays: \(model.actionError ?? "nil")")
+        try await Task.sleep(for: .seconds(1))
+        check((try? String(contentsOf: syncMarker, encoding: .utf8)) == "isolated=1\n", "and the sync script doesn't run")
+        model.cancelAction()
+        try FileManager.default.removeItem(at: late)
+        try await until("the watcher sees the worktree clean again") {
+            model.selectedRepository?.worktrees.first { $0.name == "spare" }?.dirtyFileCount == 0
+        }
 
         // A sync script that fails is reported, and the worktree stays removed.
         try "import sys\nsys.exit('no workspace file')\n".write(to: script, atomically: true, encoding: .utf8)

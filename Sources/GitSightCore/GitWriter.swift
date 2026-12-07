@@ -199,8 +199,9 @@ public struct GitWriter {
     ]
 
     /// The lines of a program's error output that say why it failed: errors, fatals and rejections, then the first
-    /// other lines, twelve at most, in their order. Hints, blank lines and colors go; so do a URL's user and password
-    /// and anything shaped like a GitHub or GitLab token.
+    /// other lines, twelve at most, in their order. Hints, blank lines and colors go; so do a URL's user and password,
+    /// a token passed in a URL's query, and anything shaped like a GitHub, GitLab, npm, Anthropic, Slack or AWS key:
+    /// a hook prints what it likes.
     static func reason(in output: String, status: Int32) -> String {
         let lines = output
             .replacingOccurrences(of: "\u{1B}\\[[0-9;?]*[ -/]*[@-~]", with: "", options: .regularExpression)
@@ -213,7 +214,12 @@ public struct GitWriter {
         let kept = (Array(important) + rest).sorted().map { lines[$0] }
         guard !kept.isEmpty else { return "It gave no reason (exit status \(status))." }
         return kept.joined(separator: "\n")
-            .replacingOccurrences(of: "://[^/\\s@]+@", with: "://", options: .regularExpression)
-            .replacingOccurrences(of: "(gh[oprsu]_|github_pat_|glpat-)[A-Za-z0-9_-]+", with: "[token]", options: .regularExpression)
+            // Up to the last "@" before the host: a password may hold one.
+            .replacingOccurrences(of: "://[^/\\s]*@", with: "://", options: .regularExpression)
+            .replacingOccurrences(of: "(?i)([?&](access_token|token|private_token|password|key|secret)=)[^&\\s'\"]+", with: "$1[hidden]", options: .regularExpression)
+            .replacingOccurrences(
+                of: "(gh[oprsu]_|github_pat_|gl[a-z]{2,6}-|npm_|sk-ant-|xox[abposr]-)[A-Za-z0-9_-]+|AKIA[0-9A-Z]{16}",
+                with: "[token]", options: .regularExpression
+            )
     }
 }
