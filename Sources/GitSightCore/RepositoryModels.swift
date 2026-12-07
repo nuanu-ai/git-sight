@@ -76,6 +76,9 @@ public struct BranchSnapshot: Equatable {
     public let pushedTo: String?
     /// The commit the branch was at when it was read, and its merge judged; nil for a branch made by hand that names none.
     public let tip: String?
+    /// Commits this branch has that `pushedTo` lacks, and the other way round.
+    public let pushedAhead: Int
+    public let pushedBehind: Int
 
     public init(
         name: String,
@@ -90,10 +93,14 @@ public struct BranchSnapshot: Equatable {
         unmergedCommits: Int = 0,
         isUnrelated: Bool = false,
         pushedTo: String? = nil,
-        tip: String? = nil
+        tip: String? = nil,
+        pushedAhead: Int? = nil,
+        pushedBehind: Int? = nil
     ) {
         self.pushedTo = pushedTo ?? upstream
         self.tip = tip
+        self.pushedAhead = pushedAhead ?? ahead
+        self.pushedBehind = pushedBehind ?? behind
         self.name = name
         self.upstream = upstream
         self.ahead = ahead

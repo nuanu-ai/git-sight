@@ -218,6 +218,49 @@ enum ActionPlanIntegrationTests {
         try expectEqual(GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/stale-copy") != nil, true, "the branch not at the pinned commit stays")
     }
 
+    /// A branch started from the server's main tracks it, so git counts it behind as soon as main moves; it was
+    /// never pushed under its own name, so it is a first push and has no pull request. One pushed afterwards without
+    /// -u was pushed to the branch of its name on origin, and is measured against that.
+    static func testABranchStartedFromMainIsPushedUnderItsOwnName() throws {
+        let fixture = try GitWriterIntegrationTests.makeClone()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        let commit = GitWriterIntegrationTests.commit
+        try runGit(in: repositoryURL, ["fetch", "-q", "origin"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "fix", "origin/main"])
+        try commit("fix.txt", repositoryURL)
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["branch", "quiet", "origin/main"])
+        let laterURL = fixture.root.appendingPathComponent("wt-later")
+        try runGit(in: repositoryURL, ["worktree", "add", "-b", "later", laterURL.path, "origin/main"])
+        try commit("later.txt", laterURL)
+        try runGit(in: laterURL, ["push", "origin", "later"])
+        try commit("later-more.txt", laterURL)
+        // main moves on the server.
+        let colleagueURL = fixture.root.appendingPathComponent("colleague")
+        try runGit(in: fixture.root, ["clone", "-q", fixture.origin.path, colleagueURL.path])
+        try runGit(in: colleagueURL, ["-c", "user.name=Colleague", "-c", "user.email=c@example.com", "commit", "-q", "--allow-empty", "-m", "Main moves"])
+        try runGit(in: colleagueURL, ["push", "-q", "origin", "main"])
+        try runGit(in: repositoryURL, ["fetch", "-q", "origin"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let branches = Dictionary(uniqueKeysWithValues: snapshot.branches.map { ($0.name, $0) })
+        try expectEqual(branches["fix"]?.upstream, "origin/main", "git made the server's main its upstream")
+        try expectEqual(branches["fix"]?.behind, 1, "and counts it behind")
+        try expectEqual(branches["fix"]?.pushedTo, nil, "but it was never pushed under its own name")
+        try expectEqual(branches["quiet"]?.pushedTo, nil, "nor was a branch with no commits of its own")
+        try expectEqual(branches["later"]?.pushedTo, "origin/later", "a branch pushed without -u was pushed to its name on origin")
+        try expectEqual(branches["later"].map { [$0.pushedAhead, $0.pushedBehind] }, [1, 0], "and is measured against it")
+
+        let fix = try GitWriterIntegrationTests.unwrap(snapshot.places.first { $0.branchName == "fix" }, "fix is listed")
+        let plan = try snapshot.pushPlan(for: fix).get()
+        try expectEqual(plan.steps, [.push(remote: "origin", branch: "fix")], "it is pushed under its own name, though main moved")
+        let later = try GitWriterIntegrationTests.unwrap(snapshot.places.first { $0.worktree?.name == "wt-later" }, "later is listed")
+        try expectEqual(try snapshot.pushPlan(for: later).get().steps, [.push(remote: "origin", branch: "later")], "the commit origin/later lacks is pushed")
+        try GitWriter().run(plan)
+        try expectEqual(GitWriterIntegrationTests.ref(fixture.origin, "refs/heads/fix"), GitWriterIntegrationTests.ref(repositoryURL, "refs/heads/fix"), "the server has it")
+    }
+
     /// A removal drawn for a clean worktree checks again when it runs, since an agent may have kept working: one
     /// whose HEAD moved stays, and so does a detached one whose commits no branch holds any more. git's own
     /// `worktree remove` would delete both, and with the worktree goes the only record of those commits.

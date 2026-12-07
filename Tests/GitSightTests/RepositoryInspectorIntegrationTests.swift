@@ -191,6 +191,7 @@ enum RepositoryInspectorIntegrationTests {
             ("writes stay in the repository they name", GitWriterIntegrationTests.testWritesStayInTheRepositoryTheyName),
             ("names git would read as options are refused", GitWriterIntegrationTests.testNamesGitWouldReadAsOptionsAreRefused),
             ("a stale removal keeps commits", ActionPlanIntegrationTests.testAStaleRemovalKeepsCommits),
+            ("a branch started from main is pushed under its own name", ActionPlanIntegrationTests.testABranchStartedFromMainIsPushedUnderItsOwnName),
             ("a removal names what git ignores", ActionPlanIntegrationTests.testARemovalNamesWhatGitIgnores),
             ("actions apply only where nothing is lost", ActionPlanIntegrationTests.testActionsApplyOnlyWhereNothingIsLost),
             ("a leftover worktree goes with its branch", ActionPlanIntegrationTests.testALeftoverWorktreeGoesWithItsBranch),
