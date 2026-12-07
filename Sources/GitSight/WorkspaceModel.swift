@@ -806,17 +806,18 @@ final class WorkspaceModel {
     }
 
     /// Asks to remove a place's worktree, offering its branch too when that is a leftover. Whether git itself
-    /// sees the branch merged, which decides -d or -D, is read first, off the main thread.
+    /// sees the branch merged, which decides -d or -D, and what git ignores there, which goes too, are read first,
+    /// off the main thread.
     func confirmRemoval(_ place: WorkPlace, in repository: RepositorySnapshot) {
         guard !isRunningAction, case .success(let plan) = repository.removalPlan(for: place) else { return }
         let id = UUID()
         actionRequestID = id
         Task { [weak self] in
-            let withBranch = await Task.detached(priority: .userInitiated) {
-                try? repository.removalPlanDeletingBranch(for: place)
+            let (withBranch, ignored) = await Task.detached(priority: .userInitiated) {
+                (try? repository.removalPlanDeletingBranch(for: place), place.worktree.flatMap { try? repository.ignoredFiles(in: $0) })
             }.value
             guard let self, self.actionRequestID == id, !self.isRunningAction, self.selectedPath == repository.path else { return }
-            self.present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: withBranch ?? nil))
+            self.present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: withBranch ?? nil, ignoredFiles: ignored))
         }
     }
 

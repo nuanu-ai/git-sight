@@ -10,10 +10,22 @@ struct PendingAction: Identifiable {
     let plan: ActionPlan
     /// The same, deleting the worktree's branch too; offered only for a leftover.
     let withBranch: ActionPlan?
+    /// What git ignores in the worktree a removal deletes; nil when it couldn't be read.
+    var ignoredFiles: [String]? = nil
     var deletesBranch = false
 
     /// What Run runs.
     var chosen: ActionPlan { deletesBranch ? withBranch ?? plan : plan }
+
+    /// What the commands alone don't say: the plan's notes, and for a removal what goes with the folder unasked.
+    var notes: [String] {
+        guard chosen.changesWorktrees else { return chosen.notes }
+        guard let ignoredFiles else { return chosen.notes + ["Files git ignores in it are deleted with it."] }
+        guard !ignoredFiles.isEmpty else { return chosen.notes }
+        let named = ignoredFiles.prefix(6).joined(separator: ", ")
+        let more = ignoredFiles.count > 6 ? ", and \(ignoredFiles.count - 6) more" : ""
+        return chosen.notes + ["Deleted with it, as git ignores them: \(named)\(more)."]
+    }
 
     /// The branch the toggle deletes.
     var branchName: String? {
@@ -201,9 +213,9 @@ struct ActionSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.06)))
             .accessibilityLabel("Commands: \(plan.commandLines.joined(separator: ", then "))")
-            if !plan.notes.isEmpty {
+            if !action.notes.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    ForEach(plan.notes, id: \.self) { note in
+                    ForEach(action.notes, id: \.self) { note in
                         Text(note)
                             .fixedSize(horizontal: false, vertical: true)
                     }

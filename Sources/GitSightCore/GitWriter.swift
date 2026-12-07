@@ -10,7 +10,9 @@ public enum GitWrite: Equatable, Sendable {
     /// no submodule is pushed, whatever push.followTags and push.recurseSubmodules say; a submodule commit missing
     /// on its server stops the push instead.
     case push(remote: String, branch: String)
-    /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files.
+    /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files; git-sight also refuses
+    /// one on a detached HEAD whose commits no branch, tag or remote holds, and, with `expectedHead`, one whose HEAD
+    /// moved since it was checked: git would delete both, and the commits with them.
     case removeWorktree(URL, expectedHead: String? = nil)
     /// `git branch -d <name>`, or -D with `force`. With `expectedTip`, a branch no longer at that commit is kept:
     /// it got commits after it was found merged.
@@ -24,6 +26,13 @@ public enum GitWrite: Equatable, Sendable {
         case .removeWorktree(let path, _): return ["worktree", "remove", path.path]
         case .deleteBranch(let name, let force, _): return ["branch", force ? "-D" : "-d", name]
         }
+    }
+
+    /// How long git may take. A removal deletes a folder that may hold a million files, and stopped halfway it leaves
+    /// half of them: it gets half an hour, only so a hung git ends at all.
+    var timeoutSeconds: Int {
+        if case .removeWorktree = self { return 1800 }
+        return 120
     }
 
     /// The command as a terminal takes it, quoted where the shell would split or expand it.
@@ -126,11 +135,25 @@ public struct GitWriter {
         switch write {
         case .push(let remote, let branch):
             guard !remote.isEmpty, !remote.hasPrefix("-"), !branch.isEmpty else { throw fail("git would read \"\(remote)\" or \"\(branch)\" as something else.") }
-        case .removeWorktree(let path, _):
+        case .removeWorktree(let path, let expectedHead):
             guard path.path.hasPrefix("/") else { throw fail("\(path.path) is not a full path.") }
-        case .deleteBranch(let name, let force, let expectedTip):
+            // Read just before the removal, in the worktree: an agent may have gone on working there.
+            let git = GitRunner()
+            let head = try? git.output(in: path, ["rev-parse", "--verify", "--quiet", "HEAD"]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let expectedHead, head != expectedHead {
+                throw fail("\(path.lastPathComponent) has new commits since Git Sight checked it, so it is kept.")
+            }
+            // symbolic-ref names HEAD's branch, and has none on a detached HEAD; an error counts as detached.
+            if head != nil, (try? git.optionalOutput(in: path, ["symbolic-ref", "-q", "HEAD"])) == nil {
+                let lost = try? git.output(in: path, ["rev-list", "--count", "HEAD", "--not", "--branches", "--remotes", "--tags"])
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard lost == "0" else {
+                    throw fail("\(path.lastPathComponent) is on commits no branch holds, which would be lost with it, so it is kept.")
+                }
+            }
+        case .deleteBranch(let name, _, let expectedTip):
             guard !name.isEmpty, !name.hasPrefix("-") else { throw fail("git would read \"\(name)\" as an option.") }
-            if force, let expectedTip {
+            if let expectedTip {
                 // Read just before the delete: commits made since the branch was found merged must not go with it.
                 let tip = try? GitRunner().output(in: repositoryURL, ["rev-parse", "--verify", "--quiet", "refs/heads/\(name)^{commit}"])
                     .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -144,7 +167,7 @@ public struct GitWriter {
                 arguments: write.arguments,
                 environment: Self.environment(),
                 workingDirectory: repositoryURL,
-                timeoutSeconds: 120,
+                timeoutSeconds: write.timeoutSeconds,
                 label: "\(write.commandLine) in \(repositoryURL.path)",
                 errorDomain: "GitSight.GitWriter"
             ).run()

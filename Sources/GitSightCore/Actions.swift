@@ -85,15 +85,14 @@ extension RepositorySnapshot {
         return .success(ActionPlan(
             title: "Remove worktree \(worktree.name)",
             repositoryURL: path,
-            steps: [.removeWorktree(worktree.path)],
-            isDestructive: true,
-            notes: ["Files git ignores in it, such as build output, are deleted with it."]
+            steps: [.removeWorktree(worktree.path, expectedHead: worktree.head)],
+            isDestructive: true
         ))
     }
 
     /// The same removal, deleting the worktree's branch too; nil unless the branch is a leftover. That takes -d, or -D
-    /// where git can't see the merge, as after a squash merge, which git is asked. -D deletes the branch only while it
-    /// is still at the commit found merged.
+    /// where git can't see the merge, as after a squash merge, which git is asked. Either deletes the branch only while
+    /// it is still at the commit found merged.
     public func removalPlanDeletingBranch(for place: WorkPlace) throws -> ActionPlan? {
         guard case .success(let removal) = removalPlan(for: place), let worktree = place.worktree, let tip = worktree.head,
               let branch = place.branch, let base = baseBranch, hasRemote,
@@ -103,7 +102,7 @@ extension RepositorySnapshot {
         return ActionPlan(
             title: "Remove worktree \(worktree.name) and branch \(branch.name)",
             repositoryURL: path,
-            steps: removal.steps + [.deleteBranch(branch.name, force: !seen, expectedTip: seen ? nil : tip)],
+            steps: removal.steps + [.deleteBranch(branch.name, force: !seen, expectedTip: tip)],
             isDestructive: true,
             notes: removal.notes + (seen ? [] : [
                 "Every change of \(branch.name) is in \(base), as after a squash merge, but git branch -d can't see it merged, so -D deletes it."
@@ -111,9 +110,11 @@ extension RepositorySnapshot {
         )
     }
 
-    /// What git ignores in a worktree, which goes with it when it is removed.
+    /// What git ignores in a worktree, which `git worktree remove` deletes with it: files, and a folder ignored whole
+    /// as "folder/". Read from the index and the folder, without writing either.
     public func ignoredFiles(in worktree: WorktreeSnapshot) throws -> [String] {
-        []
+        try GitRunner().output(in: worktree.path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
+            .split(separator: "\0").map(String.init)
     }
 
     /// Whether `git branch -d` would take the branch here, as git decides it: its tip is in its upstream while that
