@@ -74,6 +74,8 @@ public struct BranchSnapshot: Equatable {
     /// The remote branch this one was pushed to, as "<remote>/<branch>": its upstream, else the branch of its
     /// name on origin when origin holds one, as `git push origin <branch>` leaves it; nil when on no remote.
     public let pushedTo: String?
+    /// The commit the branch was at when it was read, and its merge judged; nil for a branch made by hand that names none.
+    public let tip: String?
 
     public init(
         name: String,
@@ -87,9 +89,11 @@ public struct BranchSnapshot: Equatable {
         isBase: Bool = false,
         unmergedCommits: Int = 0,
         isUnrelated: Bool = false,
-        pushedTo: String? = nil
+        pushedTo: String? = nil,
+        tip: String? = nil
     ) {
         self.pushedTo = pushedTo ?? upstream
+        self.tip = tip
         self.name = name
         self.upstream = upstream
         self.ahead = ahead

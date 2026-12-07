@@ -666,7 +666,8 @@ public struct RepositoryInspector {
                 isBase: branch.isBase,
                 unmergedCommits: merges[fields[0]] == .squashed ? 0 : branch.unmerged,
                 isUnrelated: merges[fields[0]] == .unrelated,
-                pushedTo: onOrigin.contains("refs/remotes/origin/\(branch.name)") ? "origin/\(branch.name)" : nil
+                pushedTo: onOrigin.contains("refs/remotes/origin/\(branch.name)") ? "origin/\(branch.name)" : nil,
+                tip: fields[1].isEmpty ? nil : fields[1]
             )
         }, base)
     }

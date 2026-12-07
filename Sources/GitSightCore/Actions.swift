@@ -92,10 +92,11 @@ extension RepositorySnapshot {
 
     /// The same removal, deleting the worktree's branch too; nil unless the branch is a leftover. That takes -d, or -D
     /// where git can't see the merge, as after a squash merge, which git is asked. Either deletes the branch only while
-    /// it is still at the commit found merged.
+    /// it is still at the commit found merged. inspect lists the worktrees after it judged the branches, so a worktree
+    /// whose HEAD is past that commit has one nobody checked: then nothing is offered.
     public func removalPlanDeletingBranch(for place: WorkPlace) throws -> ActionPlan? {
-        guard case .success(let removal) = removalPlan(for: place), let worktree = place.worktree, let tip = worktree.head,
-              let branch = place.branch, let base = baseBranch, hasRemote,
+        guard case .success(let removal) = removalPlan(for: place), let worktree = place.worktree,
+              let branch = place.branch, let tip = branch.tip, worktree.head == tip, let base = baseBranch, hasRemote,
               RepositoryScore.mergeWork(branches: branches, worktrees: worktrees).contains(where: { $0.branch.name == branch.name && $0.kind == .leftover })
         else { return nil }
         let seen = try gitSeesMerge(of: branch.name)
