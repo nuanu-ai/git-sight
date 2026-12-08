@@ -195,7 +195,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a removal names what git ignores", ActionPlanIntegrationTests.testARemovalNamesWhatGitIgnores),
             ("actions apply only where nothing is lost", ActionPlanIntegrationTests.testActionsApplyOnlyWhereNothingIsLost),
             ("a leftover worktree goes with its branch", ActionPlanIntegrationTests.testALeftoverWorktreeGoesWithItsBranch),
-            ("workspace sync runs the user's script", WorkspaceSyncIntegrationTests.testWorkspaceSyncRunsTheUsersScript)
+            ("workspace sync runs the user's script", WorkspaceSyncIntegrationTests.testWorkspaceSyncRunsTheUsersScript),
+            ("a sync script inside a repository is skipped", WorkspaceSyncIntegrationTests.testASyncScriptInsideARepositoryIsSkipped)
         ] {
             await run(name: name, test, failures: &failures)
         }

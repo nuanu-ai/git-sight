@@ -11,13 +11,13 @@ enum WorkspaceSyncIntegrationTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
             .deletingLastPathComponent()
-            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)/my repos", isDirectory: true)
         let scriptsURL = rootURL.appendingPathComponent(".workspaces", isDirectory: true)
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: rootURL) }
+        defer { try? FileManager.default.removeItem(at: rootURL.deletingLastPathComponent()) }
 
         try expectEqual(try WorkspaceSync.run(under: rootURL), false, "a folder without the script runs nothing")
-        try expectEqual(WorkspaceSync.command(under: rootURL), nil, "and the confirmation names none")
+        try expectEqual(WorkspaceSync.plan(under: rootURL), .none, "and the confirmation names none")
 
         try FileManager.default.createDirectory(at: scriptsURL, withIntermediateDirectories: true)
         let markerURL = rootURL.appendingPathComponent("synced")
@@ -27,9 +27,9 @@ enum WorkspaceSyncIntegrationTests {
             marker.write(f"isolated={sys.flags.isolated} folder={os.path.basename(os.getcwd())} git_dir={os.environ.get('GIT_DIR')}")
         """.write(to: scriptsURL.appendingPathComponent("sync_workspaces.py"), atomically: true, encoding: .utf8)
         try expectEqual(
-            WorkspaceSync.command(under: rootURL),
-            "/usr/bin/python3 -I \(scriptsURL.appendingPathComponent("sync_workspaces.py").path)",
-            "the confirmation names the command"
+            WorkspaceSync.plan(under: rootURL),
+            .runs(command: "/usr/bin/python3 -I '\(scriptsURL.appendingPathComponent("sync_workspaces.py").path)'"),
+            "the confirmation names the command, quoted as a terminal takes it"
         )
         let savedGitDir = ProcessInfo.processInfo.environment["GIT_DIR"]
         setenv("GIT_DIR", "/elsewhere/.git", 1)
@@ -64,6 +64,40 @@ enum WorkspaceSyncIntegrationTests {
             try expectEqual(lines.count, 12, "twelve lines at most: \(error.message)")
             try expectEqual(lines.suffix(2).map { String($0.prefix(6)) }, ["fatal:", "error:"], "errors and fatals are kept, in their order, past the first lines")
             try expectEqual(lines.first, "step 0", "colors and hints are dropped")
+        }
+    }
+
+    /// A sync script inside a git repository is that repository's code, not the user's own tool: a folder chosen to
+    /// look in may be a clone, and its script anyone's. It is skipped, and the confirmation says so, when the chosen
+    /// folder is a repository or a repository tracks the script.
+    static func testASyncScriptInsideARepositoryIsSkipped() throws {
+        let baseURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: baseURL) }
+        let script = "import pathlib\npathlib.Path('ran').write_text('yes')\n"
+        func makeRoot(_ url: URL) throws {
+            try FileManager.default.createDirectory(at: url.appendingPathComponent(".workspaces"), withIntermediateDirectories: true)
+            try script.write(to: url.appendingPathComponent(".workspaces/sync_workspaces.py"), atomically: true, encoding: .utf8)
+        }
+        // The chosen folder is itself a clone.
+        let cloneURL = baseURL.appendingPathComponent("clone")
+        try makeRoot(cloneURL)
+        try runGit(in: cloneURL, ["init", "-q"])
+        // The chosen folder sits inside a repository that tracks the script.
+        let repositoryURL = baseURL.appendingPathComponent("monorepo")
+        let nestedURL = repositoryURL.appendingPathComponent("projects")
+        try makeRoot(nestedURL)
+        try runGit(in: repositoryURL, ["init", "-q"])
+        try runGit(in: repositoryURL, ["add", "projects/.workspaces/sync_workspaces.py"])
+        try runGit(in: repositoryURL, ["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "Script"])
+
+        for rootURL in [cloneURL, nestedURL] {
+            try expectEqual(WorkspaceSync.plan(under: rootURL), .skipped(reason: "Sync skipped: the script is inside a repository."), "\(rootURL.lastPathComponent): the confirmation says it is skipped")
+            try expectEqual(try WorkspaceSync.run(under: rootURL), false, "\(rootURL.lastPathComponent): it doesn't run")
+            try expectEqual(FileManager.default.fileExists(atPath: rootURL.appendingPathComponent("ran").path), false, "\(rootURL.lastPathComponent): nothing ran")
         }
     }
 }

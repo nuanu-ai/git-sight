@@ -5,6 +5,17 @@ import Foundation
 public enum WorkspaceSync {
     private static let python = "/usr/bin/python3"
 
+    /// What happens to the script after a worktree change, as the confirmation says it.
+    public enum Plan: Equatable, Sendable {
+        case none
+        case runs(command: String)
+        case skipped(reason: String)
+    }
+
+    public static func plan(under rootURL: URL) -> Plan {
+        command(under: rootURL).map { .runs(command: $0) } ?? .none
+    }
+
     /// The command `run` runs, as the confirmation shows it; nil when the folder has no such script.
     public static func command(under rootURL: URL) -> String? {
         script(under: rootURL).map { "\(python) -I \($0.path)" }
