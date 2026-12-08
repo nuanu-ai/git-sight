@@ -27,6 +27,12 @@ extension RepositorySnapshot {
         return remotes.contains("origin") ? "origin" : nil
     }
 
+    /// The remote a remote-tracking branch such as "team/fork/feature/x" is on: the longest remote that starts it,
+    /// since both names may hold "/". A remote with a page on the web is one too, for a snapshot made without names.
+    func remote(holding remoteBranch: String) -> String? {
+        Set(remotes).union(remoteWebURLs.keys).filter { remoteBranch.hasPrefix($0 + "/") }.max { $0.count < $1.count }
+    }
+
     /// What a push of `branch` runs, and where: in the worktree that has the branch checked out, so a pre-push hook
     /// checks the code being pushed, else in the repository.
     func pushCommand(for branch: BranchSnapshot) -> (folder: URL, write: GitWrite)? {
@@ -150,9 +156,7 @@ extension RepositorySnapshot {
         if let pullRequest, pullRequest.state == .open || pullRequest.state == .draft {
             return .failure(ActionUnavailable("Pull request #\(pullRequest.number) is already open."))
         }
-        guard let pushedTo = branch.pushedTo, !branch.upstreamGone,
-              let remote = remotes.filter({ pushedTo.hasPrefix($0 + "/") }).max(by: { $0.count < $1.count })
-        else {
+        guard let pushedTo = branch.pushedTo, !branch.upstreamGone, let remote = remote(holding: pushedTo) else {
             return .failure(ActionUnavailable("Push the branch first."))
         }
         let unpushed = branch.pushedAhead

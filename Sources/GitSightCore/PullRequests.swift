@@ -159,12 +159,12 @@ public struct PullRequestReader {
 
         var pullRequests: [String: PullRequestInfo] = [:]
         for branch in repository.branches {
-            // "<remote>/<branch>": a remote's name holds no "/", a branch's may. Its upstream, else the branch of
-            // its name on origin, as a push without -u leaves it; a branch on no remote has no pull request.
-            guard let upstream = branch.pushedTo, let slash = upstream.firstIndex(of: "/"),
-                  let owner = repository.remoteWebURLs[String(upstream[..<slash])].flatMap(GitHubRepository.init(webURL:))?.owner.lowercased()
+            // "<remote>/<branch>", where both may hold "/": the remote is the longest of the repository's that starts it.
+            // A branch on no remote has no pull request.
+            guard let pushedTo = branch.pushedTo, let remote = repository.remote(holding: pushedTo),
+                  let owner = repository.remoteWebURLs[remote].flatMap(GitHubRepository.init(webURL:))?.owner.lowercased()
             else { continue }
-            let head = upstream[upstream.index(after: slash)...]
+            let head = pushedTo.dropFirst(remote.count + 1)
             let candidates = entries.filter { $0.headRefName == head && $0.headRepositoryOwner?.login.lowercased() == owner }
             if let best = candidates.max(by: { $0.rank < $1.rank }) {
                 pullRequests[branch.name] = best.info
