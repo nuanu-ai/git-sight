@@ -196,7 +196,10 @@ enum RepositoryInspectorIntegrationTests {
             ("actions apply only where nothing is lost", ActionPlanIntegrationTests.testActionsApplyOnlyWhereNothingIsLost),
             ("a leftover worktree goes with its branch", ActionPlanIntegrationTests.testALeftoverWorktreeGoesWithItsBranch),
             ("workspace sync runs the user's script", WorkspaceSyncIntegrationTests.testWorkspaceSyncRunsTheUsersScript),
-            ("a sync script inside a repository is skipped", WorkspaceSyncIntegrationTests.testASyncScriptInsideARepositoryIsSkipped)
+            ("a sync script inside a repository is skipped", WorkspaceSyncIntegrationTests.testASyncScriptInsideARepositoryIsSkipped),
+            ("the confirmation opens, closes and runs by its rules", ActionFlowTests.testTheConfirmationOpensClosesAndRunsByItsRules),
+            ("the sync script runs only once a worktree is gone", ActionFlowTests.testTheSyncScriptRunsOnlyOnceAWorktreeIsGone),
+            ("a later pull request read wins", ActionFlowTests.testALaterPullRequestReadWins)
         ] {
             await run(name: name, test, failures: &failures)
         }
