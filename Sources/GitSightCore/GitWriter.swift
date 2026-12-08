@@ -41,7 +41,7 @@ public enum GitWrite: Equatable, Sendable {
         (["git"] + arguments).map(Self.quoted).joined(separator: " ")
     }
 
-    private static func quoted(_ argument: String) -> String {
+    static func quoted(_ argument: String) -> String {
         let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-")
         if !argument.isEmpty, argument.unicodeScalars.allSatisfy(plain.contains) { return argument }
         return "'" + argument.replacingOccurrences(of: "'", with: #"'\''"#) + "'"

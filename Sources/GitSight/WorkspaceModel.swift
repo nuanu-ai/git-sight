@@ -819,12 +819,12 @@ final class WorkspaceModel {
                 (
                     (try? plan.listingIgnoredFiles()) ?? plan,
                     (try? repository.removalPlanDeletingBranch(for: place)).flatMap { $0 }.map { (try? $0.listingIgnoredFiles()) ?? $0 },
-                    root.flatMap { WorkspaceSync.command(under: $0) }
+                    root.map { WorkspaceSync.plan(under: $0) } ?? .none
                 )
             }.value
             guard let self, self.actionRequestID == id, !self.isRunningAction, self.selectedPath == repository.path, self.rootURL == root else { return }
             self.present(PendingAction(
-                repositoryURL: repository.path, plan: listed, withBranch: withBranch, syncCommand: sync
+                repositoryURL: repository.path, plan: listed, withBranch: withBranch, sync: sync
             ))
         }
     }

@@ -10,9 +10,14 @@ struct PendingAction: Identifiable {
     let plan: ActionPlan
     /// The same, deleting the worktree's branch too; offered only for a leftover.
     let withBranch: ActionPlan?
-    /// The user's workspace sync script, run after a removal; nil without one. Shown with the commands, and run only
-    /// if it was shown.
-    var syncCommand: String? = nil
+    /// What happens to the user's workspace sync script after a removal. Its command is shown with the others, and
+    /// run only if it was shown.
+    var sync: WorkspaceSync.Plan = .none
+
+    var syncCommand: String? {
+        if case .runs(let command) = sync { return command }
+        return nil
+    }
     var deletesBranch = false
 
     /// What Run runs.
@@ -28,7 +33,9 @@ struct PendingAction: Identifiable {
             if case .removeWorktree(_, _, nil) = step { return true }
             return false
         }
-        return chosen.notes + (unlisted ? ["Files git ignores in it are deleted with it."] : [])
+        var notes = chosen.notes + (unlisted ? ["Files git ignores in it are deleted with it."] : [])
+        if chosen.changesWorktrees, case .skipped(let reason) = sync { notes.append(reason) }
+        return notes
     }
 
     /// The branch the toggle deletes.
