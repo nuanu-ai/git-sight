@@ -15,32 +15,41 @@ public struct ActionFlow<Action> {
     /// A click that asks for a confirmation, which may take a moment to prepare: the token says which click it was.
     /// Nil while an action runs.
     public mutating func ask() -> Int? {
-        nil
+        guard !isRunning else { return nil }
+        request += 1
+        return request
     }
 
     /// Shows an action prepared for the click `token`; false when a later click, a cancel or a run came first.
     @discardableResult
     public mutating func present(_ action: Action, for token: Int) -> Bool {
+        guard token == request, !isRunning else { return false }
         pending = action
+        error = nil
         return true
     }
 
     /// Changes the waiting action, as its toggle does; not while it runs.
     public mutating func update(_ action: Action) {
+        guard pending != nil, !isRunning else { return }
         pending = action
     }
 
     /// Closes the confirmation, as Cancel, Escape, or leaving the repository or folder do; not while it runs, since a
     /// worktree half removed is worse than a wait. A confirmation still being prepared won't open.
     public mutating func cancel() {
+        guard !isRunning else { return }
+        request += 1
         pending = nil
+        error = nil
     }
 
     /// Whether Run may run: something waits, nothing runs, and it hasn't failed.
-    public var canRun: Bool { pending != nil }
+    public var canRun: Bool { pending != nil && !isRunning && error == nil }
 
     /// Starts the waiting action; nil when it may not run.
     public mutating func start() -> Action? {
+        guard canRun else { return nil }
         isRunning = true
         return pending
     }
@@ -48,7 +57,11 @@ public struct ActionFlow<Action> {
     /// Ends a run: success closes the confirmation, a failure keeps it open with the reason.
     public mutating func finish(failure: String?) {
         isRunning = false
-        pending = nil
+        if let failure {
+            error = failure
+        } else {
+            pending = nil
+        }
     }
 }
 
@@ -56,7 +69,7 @@ extension ActionPlan {
     /// Whether the workspace sync script runs after this plan: only if the confirmation showed it, and only once a
     /// worktree is gone, after success or after a failure that came after the removal, a plan's first step.
     public func runsSync(shown: Bool, completed: Bool, stepsDone: [String]) -> Bool {
-        shown
+        shown && changesWorktrees && (completed || !stepsDone.isEmpty)
     }
 }
 
@@ -71,14 +84,17 @@ public struct LatestReads<Key: Hashable> {
     /// Starts a read of `keys`; the number tells this read apart.
     public mutating func begin(_ keys: [Key]) -> Int {
         counter += 1
+        for key in keys { latest[key] = counter }
         return counter
     }
 
     /// Whether `read` is still the latest read of `key`.
     public func isLatest(_ key: Key, _ read: Int) -> Bool {
-        true
+        latest[key] == read
     }
 
     /// Forgets every read under way, as choosing another folder does.
-    public mutating func forget() {}
+    public mutating func forget() {
+        latest = [:]
+    }
 }

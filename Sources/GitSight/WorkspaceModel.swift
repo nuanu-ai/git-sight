@@ -45,11 +45,19 @@ final class WorkspaceModel {
     /// Why some repositories' pull requests couldn't be read; their last answer stays on screen.
     private(set) var pullRequestError: String?
     private(set) var isReadingPullRequests = false
-    /// The action waiting for the user's go-ahead in the confirmation sheet.
-    var pendingAction: PendingAction?
-    private(set) var isRunningAction = false
+    /// The confirmation sheet's state, by the rules ActionFlow keeps.
+    private var actionFlow = ActionFlow<PendingAction>()
+    /// The action waiting for the user's go-ahead in the confirmation sheet. The sheet sets nil to close it, and the
+    /// toggle a changed copy.
+    var pendingAction: PendingAction? {
+        get { actionFlow.pending }
+        set {
+            if let newValue { actionFlow.update(newValue) } else { cancelAction() }
+        }
+    }
+    var isRunningAction: Bool { actionFlow.isRunning }
     /// Why the action in the sheet failed, in git's words; the sheet stays open to show it.
-    private(set) var actionError: String?
+    var actionError: String? { actionFlow.error }
     /// What the last action did, said in the sidebar's footer until the next one.
     private(set) var actionResult: String?
     /// Why the user's sync script failed after a worktree went. The worktree stays gone.
@@ -127,8 +135,9 @@ final class WorkspaceModel {
     private var pullRequestID: UUID?
     private var filesTask: Task<Void, Never>?
     private var diffTask: Task<Void, Never>?
-    /// Tells a confirmation still being prepared apart from the one a later click asked for.
-    private var actionRequestID: UUID?
+    /// Which pull request read of each repository is the latest: an older full refresh finishing after an action's
+    /// own read must not put back what was there before the action.
+    private var pullRequestReads = LatestReads<String>()
     /// Repositories an action changed: their pull requests are read again once they are.
     private var pullRequestsAfterAction: Set<URL> = []
 
@@ -363,6 +372,7 @@ final class WorkspaceModel {
         isReadingPullRequests = true
         pullRequestsUpdatedAt = Date()
         let targets = repositories.filter { $0.pullRequestRepository != nil }
+        let read = pullRequestReads.begin(targets.map(\.path.path))
         let width = Self.pullRequestWidth
         let worker = Task.detached(priority: .utility) { () async -> [(String, Result<[String: PullRequestInfo], Error>)] in
             let read = { (repository: RepositorySnapshot) in
@@ -392,7 +402,8 @@ final class WorkspaceModel {
             var failures: [String] = []
             for (path, result) in results {
                 switch result {
-                case .success(let pulls): updated[path] = pulls
+                case .success(let pulls) where self.pullRequestReads.isLatest(path, read): updated[path] = pulls
+                case .success: break
                 case .failure(let error) where !(error is CancellationError): failures.append(error.localizedDescription)
                 case .failure: break
                 }
@@ -408,13 +419,14 @@ final class WorkspaceModel {
     /// Reads one repository's pull requests again, after an action changed it. A failure keeps the last answer.
     private func refreshPullRequests(of repository: RepositorySnapshot) {
         guard repository.pullRequestRepository != nil else { return }
-        let root = rootURL
+        let path = repository.path.path
+        let read = pullRequestReads.begin([path])
         Task { [weak self] in
             let result = await Task.detached(priority: .utility) {
                 Result { try PullRequestReader().pullRequests(for: repository) }
             }.value
-            guard let self, self.rootURL == root, case .success(let pulls) = result else { return }
-            self.pullRequests[repository.path.path] = pulls
+            guard let self, self.pullRequestReads.isLatest(path, read), case .success(let pulls) = result else { return }
+            self.pullRequests[path] = pulls
         }
     }
 
@@ -422,6 +434,7 @@ final class WorkspaceModel {
     private func forgetPullRequests() {
         pullRequestTask?.cancel()
         pullRequestID = nil
+        pullRequestReads.forget()
         isReadingPullRequests = false
         pullRequests = [:]
         pullRequestsUpdatedAt = nil
@@ -800,18 +813,15 @@ final class WorkspaceModel {
 
     /// Asks to push a place's branch.
     func confirmPush(_ place: WorkPlace, in repository: RepositorySnapshot) {
-        guard !isRunningAction, case .success(let plan) = repository.pushPlan(for: place) else { return }
-        actionRequestID = nil
-        present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: nil))
+        guard case .success(let plan) = repository.pushPlan(for: place), let token = actionFlow.ask() else { return }
+        actionFlow.present(PendingAction(repositoryURL: repository.path, plan: plan, withBranch: nil), for: token)
     }
 
     /// Asks to remove a place's worktree, offering its branch too when that is a leftover. Whether git itself
     /// sees the branch merged, which decides -d or -D, and what git ignores there, which goes too, are read first,
     /// off the main thread.
     func confirmRemoval(_ place: WorkPlace, in repository: RepositorySnapshot) {
-        guard !isRunningAction, case .success(let plan) = repository.removalPlan(for: place) else { return }
-        let id = UUID()
-        actionRequestID = id
+        guard case .success(let plan) = repository.removalPlan(for: place), let token = actionFlow.ask() else { return }
         let root = rootURL
         Task { [weak self] in
             // What git ignores is listed into each plan, which then removes nothing more.
@@ -822,54 +832,41 @@ final class WorkspaceModel {
                     root.map { WorkspaceSync.plan(under: $0) } ?? .none
                 )
             }.value
-            guard let self, self.actionRequestID == id, !self.isRunningAction, self.selectedPath == repository.path, self.rootURL == root else { return }
-            self.present(PendingAction(
-                repositoryURL: repository.path, plan: listed, withBranch: withBranch, sync: sync
-            ))
+            // Leaving the repository or the folder cancels the flow, so a token from before it no longer opens.
+            self?.actionFlow.present(PendingAction(repositoryURL: repository.path, plan: listed, withBranch: withBranch, sync: sync), for: token)
         }
-    }
-
-    private func present(_ action: PendingAction) {
-        actionError = nil
-        pendingAction = action
     }
 
     /// Closes the confirmation, unless its commands are running: a worktree half removed is worse than a wait.
     func cancelAction() {
-        guard !isRunningAction else { return }
-        actionRequestID = nil
-        pendingAction = nil
-        actionError = nil
+        actionFlow.cancel()
     }
 
     /// Runs the confirmed commands off the main thread. On success the sheet closes; on failure it stays, with git's
     /// words. Either way the repository is read again, since a plan may stop halfway, then its pull requests. Once the
     /// worktree is gone, the sync script the sheet showed runs; its failure undoes nothing.
     func runAction() {
-        guard let action = pendingAction, !isRunningAction, actionError == nil else { return }
+        guard let action = actionFlow.start() else { return }
         let plan = action.chosen
         let root = rootURL
-        isRunningAction = true
         actionResult = nil
         // Not cancelled by anything: git stopped halfway through removing a worktree would leave half a folder.
         Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { Result { try GitWriter().run(plan) } }.value
             guard let self else { return }
-            self.isRunningAction = false
-            // A removal is a plan's first step, so anything done means the worktree is gone.
-            let removed: Bool
+            var failure: Error?
             switch result {
             case .success:
-                self.pendingAction = nil
+                self.actionFlow.finish(failure: nil)
                 self.actionResult = plan.title
-                removed = plan.changesWorktrees
             case .failure(let error):
-                self.actionError = error.localizedDescription
-                removed = plan.changesWorktrees && (error as? GitWriteError)?.completed.isEmpty == false
+                failure = error
+                self.actionFlow.finish(failure: error.localizedDescription)
             }
             self.pullRequestsAfterAction.insert(action.repositoryURL)
             self.repositoriesChanged([action.repositoryURL])
-            guard removed, action.syncCommand != nil, let root else { return }
+            let done = (failure as? GitWriteError)?.completed ?? []
+            guard plan.runsSync(shown: action.syncCommand != nil, completed: failure == nil, stepsDone: done), let root else { return }
             let sync = await Task.detached(priority: .utility) { Result { try WorkspaceSync.run(under: root) } }.value
             switch sync {
             case .success: self.workspaceSyncError = nil

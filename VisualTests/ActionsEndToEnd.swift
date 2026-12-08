@@ -59,6 +59,11 @@ enum ActionsEndToEnd {
         try git(colleague, "push", "-q", "origin", "diverged")
         try commit(app, "mine.txt")
         try git(app, "checkout", "-q", "main")
+        // A second repository, to leave the first for.
+        let lib = root.appendingPathComponent("lib")
+        try FileManager.default.createDirectory(at: lib, withIntermediateDirectories: true)
+        try git(lib, "init", "-q", "-b", "main")
+        try git(lib, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "Start")
         let hook = app.appendingPathComponent(".git/hooks/pre-push")
         try "#!/bin/sh\necho \"$1\" >> '\(pushMarker.path)'\n".write(to: hook, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
@@ -99,6 +104,24 @@ enum ActionsEndToEnd {
         check(ref(origin, "refs/heads/diverged") == theirs, "the server keeps the colleague's commit")
         model.cancelAction()
         check(model.pendingAction == nil && model.actionError == nil, "Cancel closes it")
+
+        // Leaving the repository or going to the overview closes a waiting confirmation, and one still being
+        // prepared never opens.
+        let other = try unwrap(model.repositories.first { $0.name == "lib" }, "the scan finds the second repository")
+        model.confirmPush(try place { $0.branchName == "diverged" }, in: try unwrap(model.selectedRepository, "open"))
+        check(model.pendingAction != nil, "the push sheet opens again")
+        model.open(other)
+        check(model.pendingAction == nil, "opening another repository closes it")
+        model.open(repository)
+        model.confirmPush(try place { $0.branchName == "diverged" }, in: try unwrap(model.selectedRepository, "open"))
+        model.showOverview()
+        check(model.pendingAction == nil, "going to the overview closes it")
+        model.open(repository)
+        model.confirmRemoval(try place { $0.worktree?.name == "done" }, in: try unwrap(model.selectedRepository, "open"))
+        model.open(other)
+        try await Task.sleep(for: .seconds(1))
+        check(model.pendingAction == nil, "a removal still being prepared when the user left never opens")
+        model.open(repository)
 
         // Remove a leftover's worktree and its branch; the sync script runs after.
         model.confirmRemoval(try place { $0.worktree?.name == "done" }, in: try unwrap(model.selectedRepository, "open"))
