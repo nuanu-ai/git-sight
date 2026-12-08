@@ -122,8 +122,7 @@ extension RepositorySnapshot {
     /// What git ignores in a worktree, which `git worktree remove` deletes with it: files, and a folder ignored whole
     /// as "folder/". Read from the index and the folder, without writing either.
     public func ignoredFiles(in worktree: WorktreeSnapshot) throws -> [String] {
-        try GitRunner().output(in: worktree.path, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
-            .split(separator: "\0").map(String.init)
+        try GitWriter.ignoredFiles(at: worktree.path)
     }
 
     /// Whether `git branch -d` would take the branch here, as git decides it: its tip is in its upstream while that

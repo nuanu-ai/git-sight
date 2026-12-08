@@ -10,8 +10,6 @@ struct PendingAction: Identifiable {
     let plan: ActionPlan
     /// The same, deleting the worktree's branch too; offered only for a leftover.
     let withBranch: ActionPlan?
-    /// What git ignores in the worktree a removal deletes; nil when it couldn't be read.
-    var ignoredFiles: [String]? = nil
     /// The user's workspace sync script, run after a removal; nil without one. Shown with the commands, and run only
     /// if it was shown.
     var syncCommand: String? = nil
@@ -23,14 +21,14 @@ struct PendingAction: Identifiable {
     /// Every command Run runs, in order: the plan's, then the sync script.
     var commandLines: [String] { chosen.commandLines + [syncCommand].compactMap { $0 } }
 
-    /// What the commands alone don't say: the plan's notes, and for a removal what goes with the folder unasked.
+    /// What the commands alone don't say: the plan's notes, which name what git ignores in a worktree that goes, or
+    /// say so in general where that couldn't be listed.
     var notes: [String] {
-        guard chosen.changesWorktrees else { return chosen.notes }
-        guard let ignoredFiles else { return chosen.notes + ["Files git ignores in it are deleted with it."] }
-        guard !ignoredFiles.isEmpty else { return chosen.notes }
-        let named = ignoredFiles.prefix(6).joined(separator: ", ")
-        let more = ignoredFiles.count > 6 ? ", and \(ignoredFiles.count - 6) more" : ""
-        return chosen.notes + ["Deleted with it, as git ignores them: \(named)\(more)."]
+        let unlisted = chosen.steps.contains { step in
+            if case .removeWorktree(_, _, nil) = step { return true }
+            return false
+        }
+        return chosen.notes + (unlisted ? ["Files git ignores in it are deleted with it."] : [])
     }
 
     /// The branch the toggle deletes.

@@ -12,7 +12,8 @@ public enum GitWrite: Equatable, Sendable {
     case push(remote: String, branch: String)
     /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files; git-sight also refuses
     /// one on a detached HEAD whose commits no branch, tag or remote holds, and, with `expectedHead`, one whose HEAD
-    /// moved since it was checked: git would delete both, and the commits with them.
+    /// moved since it was checked: git would delete both, and the commits with them. With `ignoredFiles`, what git
+    /// ignores there as the confirmation named it, one where git ignores anything more by then stays too.
     case removeWorktree(URL, expectedHead: String? = nil, ignoredFiles: [String]? = nil)
     /// `git branch -d <name>`, or -D with `force`. With `expectedTip`, a branch no longer at that commit is kept:
     /// it got commits after it was found merged.
@@ -71,7 +72,16 @@ public struct ActionPlan: Equatable, Sendable {
 
     /// The same plan, with what git ignores in each worktree it removes listed in the step and named in a note.
     public func listingIgnoredFiles() throws -> ActionPlan {
-        self
+        var named: [String] = []
+        let steps = try steps.map { step -> GitWrite in
+            guard case .removeWorktree(let path, let head, _) = step else { return step }
+            let ignored = try GitWriter.ignoredFiles(at: path)
+            named += ignored
+            return .removeWorktree(path, expectedHead: head, ignoredFiles: ignored)
+        }
+        let more = named.count > 6 ? ", and \(named.count - 6) more" : ""
+        let note = named.isEmpty ? [] : ["Deleted with it, as git ignores them: \(named.prefix(6).joined(separator: ", "))\(more)."]
+        return ActionPlan(title: title, repositoryURL: repositoryURL, steps: steps, isDestructive: isDestructive, notes: note + notes)
     }
 
     /// It removes a worktree, which the user's VS Code workspaces follow.
@@ -140,7 +150,7 @@ public struct GitWriter {
         switch write {
         case .push(let remote, let branch):
             guard !remote.isEmpty, !remote.hasPrefix("-"), !branch.isEmpty else { throw fail("git would read \"\(remote)\" or \"\(branch)\" as something else.") }
-        case .removeWorktree(let path, let expectedHead, _):
+        case .removeWorktree(let path, let expectedHead, let named):
             guard path.path.hasPrefix("/") else { throw fail("\(path.path) is not a full path.") }
             // Read just before the removal, in the worktree: an agent may have gone on working there.
             let git = GitRunner()
@@ -154,6 +164,12 @@ public struct GitWriter {
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 guard lost == "0" else {
                     throw fail("\(path.lastPathComponent) is on commits no branch holds, which would be lost with it, so it is kept.")
+                }
+            }
+            if let named {
+                let added = Set(try Self.ignoredFiles(at: path)).subtracting(named).sorted()
+                guard added.isEmpty else {
+                    throw fail("git ignores more in \(path.lastPathComponent) than the confirmation named (\(added.prefix(6).joined(separator: ", "))), so it is kept.")
                 }
             }
         case .deleteBranch(let name, _, let expectedTip):
@@ -182,6 +198,13 @@ public struct GitWriter {
             throw fail(error.localizedDescription)
         }
         guard result.status == 0 else { throw fail(Self.reason(in: result.standardError, status: result.status)) }
+    }
+
+    /// What git ignores in a worktree, which `git worktree remove` deletes with it: files, and a folder ignored whole as
+    /// "folder/". Read from the index and the folder, without writing either.
+    static func ignoredFiles(at worktreeURL: URL) throws -> [String] {
+        try GitRunner().output(in: worktreeURL, ["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"])
+            .split(separator: "\0").map(String.init)
     }
 
     /// The user's environment, as a terminal gives it to git: their SSH agent, GIT_SSH_COMMAND, HOME and settings.
