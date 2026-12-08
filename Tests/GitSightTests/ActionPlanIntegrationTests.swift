@@ -299,12 +299,13 @@ enum ActionPlanIntegrationTests {
     }
 
     /// The confirmation names what git ignores in a worktree, since `worktree remove` deletes it too: a .env, a
-    /// scratch folder holding a repository of its own.
+    /// scratch folder holding a repository of its own. What it named is what may go: an ignored file that appears
+    /// after the confirmation, a key an agent wrote, keeps the worktree.
     static func testARemovalNamesWhatGitIgnores() throws {
         let fixture = try GitWriterIntegrationTests.makeClone()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let repositoryURL = fixture.repository
-        try ".env\nscratch/\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try ".env\nscratch/\n*.key\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         try runGit(in: repositoryURL, ["add", ".gitignore"])
         try runGit(in: repositoryURL, ["commit", "-m", "Ignore"])
         let worktreeURL = fixture.root.appendingPathComponent("agent")
@@ -318,5 +319,21 @@ enum ActionPlanIntegrationTests {
         let worktree = try GitWriterIntegrationTests.unwrap(snapshot.worktrees.first { $0.name == "agent" }, "the worktree is listed")
         try expectEqual(worktree.dirtyFileCount, 0, "ignored files leave the worktree clean")
         try expectEqual(try snapshot.ignoredFiles(in: worktree), [".env", "scratch/"], "the files and folders git ignores there are named")
+
+        let place = try GitWriterIntegrationTests.unwrap(snapshot.places.first { $0.worktree?.name == "agent" }, "the worktree is a place")
+        let plan = try snapshot.removalPlan(for: place).get().listingIgnoredFiles()
+        try expectEqual(plan.steps, [.removeWorktree(worktree.path, expectedHead: worktree.head, ignoredFiles: [".env", "scratch/"])], "the removal carries what it listed")
+        try expectEqual(plan.notes, ["Deleted with it, as git ignores them: .env, scratch/."], "and the confirmation names it")
+        try "key\n".write(to: worktreeURL.appendingPathComponent("deploy.key"), atomically: true, encoding: .utf8)
+        do {
+            try GitWriter().run(plan)
+            throw TestFailure(description: "a removal must not delete an ignored file the confirmation didn't name")
+        } catch is GitWriteError {}
+        for file in [".env", "deploy.key", "scratch/experiment/.git"] {
+            try expectEqual(FileManager.default.fileExists(atPath: worktreeURL.appendingPathComponent(file).path), true, "\(file) stays")
+        }
+        try FileManager.default.removeItem(at: worktreeURL.appendingPathComponent("deploy.key"))
+        try GitWriter().run(plan)
+        try expectEqual(FileManager.default.fileExists(atPath: worktreeURL.path), false, "with only what it named there, the worktree goes")
     }
 }

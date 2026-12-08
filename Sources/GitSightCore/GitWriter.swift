@@ -13,7 +13,7 @@ public enum GitWrite: Equatable, Sendable {
     /// `git worktree remove <path>`. git refuses a worktree with changes or untracked files; git-sight also refuses
     /// one on a detached HEAD whose commits no branch, tag or remote holds, and, with `expectedHead`, one whose HEAD
     /// moved since it was checked: git would delete both, and the commits with them.
-    case removeWorktree(URL, expectedHead: String? = nil)
+    case removeWorktree(URL, expectedHead: String? = nil, ignoredFiles: [String]? = nil)
     /// `git branch -d <name>`, or -D with `force`. With `expectedTip`, a branch no longer at that commit is kept:
     /// it got commits after it was found merged.
     case deleteBranch(String, force: Bool, expectedTip: String? = nil)
@@ -23,7 +23,7 @@ public enum GitWrite: Equatable, Sendable {
         switch self {
         case .push(let remote, let branch):
             return ["push", "-u", "--no-follow-tags", "--recurse-submodules=check", remote, "refs/heads/\(branch):refs/heads/\(branch)"]
-        case .removeWorktree(let path, _): return ["worktree", "remove", path.path]
+        case .removeWorktree(let path, _, _): return ["worktree", "remove", path.path]
         case .deleteBranch(let name, let force, _): return ["branch", force ? "-D" : "-d", name]
         }
     }
@@ -68,6 +68,11 @@ public struct ActionPlan: Equatable, Sendable {
 
     /// The exact commands, in the order they run.
     public var commandLines: [String] { steps.map(\.commandLine) }
+
+    /// The same plan, with what git ignores in each worktree it removes listed in the step and named in a note.
+    public func listingIgnoredFiles() throws -> ActionPlan {
+        self
+    }
 
     /// It removes a worktree, which the user's VS Code workspaces follow.
     public var changesWorktrees: Bool {
@@ -135,7 +140,7 @@ public struct GitWriter {
         switch write {
         case .push(let remote, let branch):
             guard !remote.isEmpty, !remote.hasPrefix("-"), !branch.isEmpty else { throw fail("git would read \"\(remote)\" or \"\(branch)\" as something else.") }
-        case .removeWorktree(let path, let expectedHead):
+        case .removeWorktree(let path, let expectedHead, _):
             guard path.path.hasPrefix("/") else { throw fail("\(path.path) is not a full path.") }
             // Read just before the removal, in the worktree: an agent may have gone on working there.
             let git = GitRunner()
