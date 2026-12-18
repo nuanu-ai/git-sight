@@ -43,6 +43,9 @@ enum KeptBranchIntegrationTests {
             "a kept branch stays listed, with the work it keeps apart from the work that counts"
         )
 
+        try expectEqual(snapshot.unfinishedBranches.map(\.name) + snapshot.leftoverBranches.map(\.name), ["attempt", "done"], "unmerged and merged branches are listed")
+        try expectEqual(kept.unfinishedBranches.map(\.name) + kept.leftoverBranches.map(\.name), [], "until they are kept")
+
         let elsewhere = Set(marks.map { KeptBranch(repository: fixture.root.appendingPathComponent("other"), branch: $0.branch, tip: $0.tip) })
         try expectEqual(snapshot.keeping(elsewhere).weight(now: now), snapshot.weight(now: now), "a mark on another repository's branch of the same name keeps nothing here")
         try expectEqual(kept.keeping([]), snapshot, "removing the marks brings the repository back as it was")
@@ -110,6 +113,52 @@ enum KeptBranchIntegrationTests {
         )
         try expectEqual(kept.severity, .critical, "commits only on this Mac left for 40 days are forgotten, marked or not")
         try expectEqual(kept.lead(now: now)?.kind, .unpushed, "and they lead")
+    }
+
+    /// A place is kept when its branch is, whether or not the mark sets any work aside: a merged branch inside the
+    /// cleanup lag, one checked out in the main worktree, a second worktree on the same branch. A branch with commits
+    /// only on this Mac is never kept, though its mark still holds.
+    static func testKeptFollowsTheMark() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try runGit(in: repositoryURL, ["checkout", "-b", "spike"])
+        try commit("spike.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "spike"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "fresh", "main"])
+        try commit("fresh.txt", days: 0, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "fresh"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["merge", "--ff-only", "fresh"])
+        try runGit(in: repositoryURL, ["push", "origin", "main"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try commit("attempt.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
+        try runGit(in: repositoryURL, ["push", "origin", "attempt:main"])
+        try runGit(in: repositoryURL, ["branch", "-f", "main", "attempt"])
+        try runGit(in: repositoryURL, ["worktree", "add", "-f", fixture.root.appendingPathComponent("second").path, "attempt"])
+        let marks: Set<KeptBranch> = try Set(["spike", "fresh", "attempt"].map { name in
+            KeptBranch(repository: repositoryURL, branch: name, tip: try tip(of: name, in: repositoryURL))
+        })
+
+        let inspector = RepositoryInspector()
+        func places() throws -> [String] {
+            try inspector.inspect(repositoryAt: repositoryURL).keeping(marks).places.map { place in
+                "\(place.branchName ?? "-"):" + place.pieces.map { " \($0.kind) \($0.amount)" }.joined()
+                    + (place.isKept ? " kept" : "") + (place.kept.map { " (\($0.kind))" } ?? "")
+            }
+        }
+        try expectEqual(
+            try places(),
+            ["attempt: kept", "attempt: kept", "fresh: kept", "spike: kept (unmerged)"],
+            "the branch merged but in use, its second worktree and a branch merged just now are kept with nothing set aside"
+        )
+
+        try runGit(in: repositoryURL, ["update-ref", "-d", "refs/remotes/origin/spike"])
+        let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+        try expectEqual(marks.filter { $0.holds(in: snapshot) }.count, 3, "a branch whose commits are now only on this Mac still has its mark")
+        try expectEqual(snapshot.keeping(marks).keptBranches, ["attempt", "fresh"], "but is not kept")
+        try expectEqual(try places().last, "spike: unpushed 1", "and its commits count")
     }
 
     /// A mark holds while the branch is at the commit it was marked at. A new commit, or a branch of the same name

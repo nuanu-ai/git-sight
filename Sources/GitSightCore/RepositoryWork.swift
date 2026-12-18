@@ -73,6 +73,7 @@ public struct WorkPlace: Equatable {
     /// The branch's unmerged or merged work while the owner keeps the branch on purpose. It is not among `pieces`,
     /// so it weighs nothing and has no verdict.
     public let kept: WorkPiece?
+    public var isKept: Bool { false }
 
     public func weight(now: Date = Date()) -> Double {
         pieces.reduce(0) { $0 + $1.weight(now: now) }

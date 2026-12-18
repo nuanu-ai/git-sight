@@ -161,6 +161,7 @@ enum RepositoryInspectorIntegrationTests {
             ("kept work counts for nothing", KeptBranchIntegrationTests.testKeptWorkCountsForNothing),
             ("findings do not hang on weight", KeptBranchIntegrationTests.testFindingsDoNotHangOnWeight),
             ("keeping a branch hides nothing else", KeptBranchIntegrationTests.testKeepingHidesNothingElse),
+            ("kept follows the mark", KeptBranchIntegrationTests.testKeptFollowsTheMark),
             ("a mark lapses when the branch moves", KeptBranchIntegrationTests.testMarkLapsesWhenTheBranchMoves),
             ("a mark follows the repository, not its path", KeptBranchIntegrationTests.testMarkFollowsTheRepositoryNotItsPath)
         ] {
