@@ -48,6 +48,35 @@ enum KeptBranchIntegrationTests {
         try expectEqual(kept.keeping([]), snapshot, "removing the marks brings the repository back as it was")
     }
 
+    /// Whether a repository has anything to show does not hang on its weight: a stash that holds no files weighs
+    /// nothing and is still there to look at, while work the owner keeps is not a finding.
+    static func testFindingsDoNotHangOnWeight() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try "staged\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "readme.txt"])
+        try "readme.txt\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-20 * 86_400))
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "empty"], environment: ["GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date])
+
+        let now = Date()
+        let stashed = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(stashed.weight(now: now), 0, "a stash with no files weighs nothing")
+        try expectEqual(stashed.hasFindings, true, "and is still a finding")
+        try expectEqual(stashed.lead(now: now).map { "\($0.kind) \($0.verdict(now: now))" }, "stash abandoned", "with a verdict, and it leads")
+
+        try runGit(in: repositoryURL, ["stash", "drop"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try commit("attempt.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        let unkept = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(unkept.hasFindings, true, "an unmerged branch is a finding")
+        let kept = unkept.keeping([KeptBranch(repository: repositoryURL, branch: "attempt", tip: try tip(of: "attempt", in: repositoryURL))])
+        try expectEqual(kept.hasFindings, false, "a repository whose only findings are kept has none")
+    }
+
     /// A mark keeps only the branch's unmerged or merged work: uncommitted files in its worktree, stashes made on it
     /// and commits only on this Mac go on counting, and a branch with such commits keeps nothing.
     static func testKeepingHidesNothingElse() throws {

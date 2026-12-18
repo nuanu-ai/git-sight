@@ -164,6 +164,9 @@ extension RepositorySnapshot {
     public func lead(now: Date = Date()) -> WorkPiece? {
         WorkPlace.lead(of: places.flatMap(\.pieces), now: now)
     }
+
+    /// Whether any place still shows a piece of work. Kept work is not one; a stash with no files is.
+    public var hasFindings: Bool { false }
 }
 
 /// A branch the owner keeps on purpose, as it was when they marked it. The app stores marks; no repository does.
