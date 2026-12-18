@@ -70,6 +70,8 @@ public struct WorkPlace: Equatable {
     public let branchName: String?
     /// In this order: uncommitted, detached, unpushed, unmerged, stashes newest first, leftover.
     public let pieces: [WorkPiece]
+    /// The branch's unmerged or merged work while the owner keeps the branch on purpose; it is not among `pieces`.
+    public var kept: WorkPiece? { nil }
 
     public func weight(now: Date = Date()) -> Double {
         pieces.reduce(0) { $0 + $1.weight(now: now) }
@@ -155,4 +157,24 @@ extension RepositorySnapshot {
     public func lead(now: Date = Date()) -> WorkPiece? {
         WorkPlace.lead(of: places.flatMap(\.pieces), now: now)
     }
+}
+
+/// A branch the owner keeps on purpose, as it was when they marked it. The app stores marks; no repository does.
+public struct KeptBranch: Hashable, Codable {
+    /// The repository's path.
+    public let repository: String
+    public let branch: String
+    /// The commit the branch was at when marked.
+    public let tip: String
+
+    public init(repository: URL, branch: String, tip: String) {
+        self.repository = repository.path
+        self.branch = branch
+        self.tip = tip
+    }
+}
+
+extension RepositorySnapshot {
+    /// The repository with these marks applied.
+    public func keeping(_ marks: Set<KeptBranch>) -> RepositorySnapshot { self }
 }

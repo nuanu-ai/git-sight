@@ -1,0 +1,116 @@
+import Foundation
+import GitSightCore
+
+/// The owner keeps some branches on purpose, as a record of an attempt. git cannot tell those from dropped ones,
+/// so the app remembers a mark per branch: while the branch stays at the marked commit, its unmerged or merged
+/// work is kept and counts for nothing. Nothing else on the branch is hidden.
+enum KeptBranchIntegrationTests {
+    /// Kept work weighs nothing, leads nothing and leaves the repository clean, while the kept branch stays listed
+    /// with the work it keeps. Removing the marks brings everything back as it was.
+    static func testKeptWorkCountsForNothing() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try commit("attempt-a.txt", days: 20, in: repositoryURL)
+        try commit("attempt-b.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "done", "main"])
+        try commit("done.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "done"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["merge", "--ff-only", "done"])
+        try runGit(in: repositoryURL, ["push", "origin", "main"])
+
+        let now = Date()
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(snapshot.lead(now: now)?.kind, .unmerged, "unmerged work left for 20 days leads before it is kept")
+        try expectEqual(snapshot.severity, .warning, "and the repository reads as abandoned")
+
+        let marks: Set<KeptBranch> = try Set(["attempt", "done"].map { name in
+            KeptBranch(repository: repositoryURL, branch: name, tip: try tip(of: name, in: repositoryURL))
+        })
+        let kept = snapshot.keeping(marks)
+        try expectEqual(kept.weight(now: now), 0, "kept branches weigh nothing")
+        try expectEqual(kept.lead(now: now), nil, "and lead nothing")
+        try expectEqual(kept.severity, .clean, "a repository whose only findings are kept branches reads as clean")
+        try expectEqual(
+            kept.places.map { place in
+                "\(place.branchName ?? "-"): " + place.pieces.map { "\($0.kind)" }.joined(separator: ", ")
+                    + (place.kept.map { " kept \($0.kind) \($0.amount)" } ?? "")
+            },
+            ["main: ", "attempt:  kept unmerged 2", "done:  kept leftover 1"],
+            "a kept branch stays listed, with the work it keeps apart from the work that counts"
+        )
+
+        let elsewhere = Set(marks.map { KeptBranch(repository: fixture.root.appendingPathComponent("other"), branch: $0.branch, tip: $0.tip) })
+        try expectEqual(snapshot.keeping(elsewhere).weight(now: now), snapshot.weight(now: now), "a mark on another repository's branch of the same name keeps nothing here")
+        try expectEqual(kept.keeping([]), snapshot, "removing the marks brings the repository back as it was")
+    }
+
+    /// A mark keeps only the branch's unmerged or merged work: uncommitted files in its worktree, stashes made on it
+    /// and commits only on this Mac go on counting, and a branch with such commits keeps nothing.
+    static func testKeepingHidesNothingElse() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        let treeURL = fixture.root.appendingPathComponent("tried-tree")
+        try runGit(in: repositoryURL, ["worktree", "add", "-b", "tried", treeURL.path, "main"])
+        try commit("tried.txt", days: 20, in: treeURL)
+        try runGit(in: treeURL, ["push", "-u", "origin", "tried"])
+        try "aside\n".write(to: treeURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: treeURL, ["stash", "push", "-m", "aside"])
+        try "editing\n".write(to: treeURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["branch", "local", "main"])
+        try runGit(in: repositoryURL, ["checkout", "local"])
+        try commit("local.txt", days: 40, in: repositoryURL)
+        try runGit(in: repositoryURL, ["checkout", "main"])
+
+        let now = Date()
+        let marks: Set<KeptBranch> = try Set(["tried", "local"].map { name in
+            KeptBranch(repository: repositoryURL, branch: name, tip: try tip(of: name, in: repositoryURL))
+        })
+        let kept = try RepositoryInspector().inspect(repositoryAt: repositoryURL).keeping(marks)
+        try expectEqual(
+            kept.places.map { place in
+                "\(place.branchName ?? "-"): " + place.pieces.map { "\($0.kind) \($0.amount)" }.joined(separator: ", ")
+                    + (place.kept.map { " kept \($0.kind) \($0.amount)" } ?? "")
+            },
+            ["main: ", "tried: uncommitted 1, stash 1 kept unmerged 1", "local: unpushed 1"],
+            "the kept branch's worktree keeps its uncommitted files and stash; commits only on this Mac are never kept"
+        )
+        try expectEqual(kept.severity, .critical, "commits only on this Mac left for 40 days are forgotten, marked or not")
+        try expectEqual(kept.lead(now: now)?.kind, .unpushed, "and they lead")
+    }
+
+    private static func tip(of branch: String, in repositoryURL: URL) throws -> String {
+        try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "refs/heads/\(branch)"])
+    }
+
+    private static func commit(_ file: String, days: Double, in directoryURL: URL) throws {
+        let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-days * 86_400))
+        try "\(file)\n".write(to: directoryURL.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        try runGit(in: directoryURL, ["add", file])
+        try runGit(in: directoryURL, ["commit", "-m", "Add \(file)"], environment: ["GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date])
+    }
+
+    /// A repository with a server, its main pushed, its history 40 days old.
+    private static func makeRepository() throws -> (root: URL, repository: URL) {
+        let rootURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        let originURL = rootURL.appendingPathComponent("origin.git", isDirectory: true)
+        let repositoryURL = rootURL.appendingPathComponent("repository", isDirectory: true)
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        try runGit(in: rootURL, ["init", "--bare", "-b", "main", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try commit("readme.txt", days: 40, in: repositoryURL)
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "main"])
+        return (rootURL, repositoryURL)
+    }
+}

@@ -156,7 +156,9 @@ enum RepositoryInspectorIntegrationTests {
             ("work is listed where it sits", WorkPlaceIntegrationTests.testWorkIsListedWhereItSits),
             ("a stash is as big as its files", WorkPlaceIntegrationTests.testStashIsAsBigAsItsFiles),
             ("stashes with any names are read", WorkPlaceIntegrationTests.testStashesWithAnyNamesAreRead),
-            ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs)
+            ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs),
+            ("kept work counts for nothing", KeptBranchIntegrationTests.testKeptWorkCountsForNothing),
+            ("keeping a branch hides nothing else", KeptBranchIntegrationTests.testKeepingHidesNothingElse)
         ] {
             await run(name: name, test, failures: &failures)
         }
