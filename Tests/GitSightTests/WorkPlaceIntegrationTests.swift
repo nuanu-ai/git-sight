@@ -94,6 +94,32 @@ enum WorkPlaceIntegrationTests {
         try expectEqual(snapshot.places.last?.branch, nil, "a deleted branch has no branch left")
     }
 
+    /// A stash is as big as the files it holds, untracked ones a `git stash -u` saved included:
+    /// the same files its row in the graph lists.
+    static func testStashIsAsBigAsItsFiles() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try write("notes.txt", in: repositoryURL)
+        try runGit(in: repositoryURL, ["add", "notes.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Add notes.txt"])
+        try write("tracked.txt", "changed\n", in: repositoryURL)
+        try write("notes.txt", "changed\n", in: repositoryURL)
+        try write("draft.md", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push", "--include-untracked", "-m", "three files"])
+        try write("tracked.txt", "changed again\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push"])
+
+        let inspector = RepositoryInspector()
+        let stashes = try inspector.inspect(repositoryAt: repositoryURL).places.flatMap(\.pieces).filter { $0.kind == .stash }
+        try expectEqual(stashes.map(\.amount), [1, 3], "each stash counts the files it holds, the untracked one too")
+        try expectEqual(
+            try stashes.map { try inspector.stashFiles(in: repositoryURL, stash: $0.stash?.hash ?? "").count },
+            [1, 3],
+            "the same files its row in the graph lists"
+        )
+    }
+
     /// The weight of a repository says how much is at risk: more files, more age and work only here weigh more.
     /// The lead is the worst piece, which says how bad the repository is.
     static func testWeightAndLeadSayHowBadItIs() throws {
