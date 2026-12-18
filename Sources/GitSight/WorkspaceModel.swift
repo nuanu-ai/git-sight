@@ -401,7 +401,7 @@ final class WorkspaceModel {
     /// The heaviest place, or the main worktree when nothing is at risk.
     private static func defaultPlace(in repository: RepositorySnapshot) -> WorkPlace? {
         let now = Date()
-        return repository.places.max { $0.weight(now: now) < $1.weight(now: now) }.flatMap { $0.pieces.isEmpty ? nil : $0 }
+        return repository.places.filter { !$0.pieces.isEmpty }.max { $0.weight(now: now) < $1.weight(now: now) }
             ?? repository.places.first
     }
 

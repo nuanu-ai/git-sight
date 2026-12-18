@@ -166,7 +166,7 @@ extension RepositorySnapshot {
     }
 
     /// Whether any place still shows a piece of work. Kept work is not one; a stash with no files is.
-    public var hasFindings: Bool { false }
+    public var hasFindings: Bool { places.contains { !$0.pieces.isEmpty } }
 }
 
 /// A branch the owner keeps on purpose, as it was when they marked it. The app stores marks; no repository does.

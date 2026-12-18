@@ -88,7 +88,7 @@ private struct PlaceList: View {
                     }
                     let quiet = quietBranches
                     if quiet > 0 {
-                        Text(repository.weight(now: now) > 0
+                        Text(repository.hasFindings
                              ? "\(quiet) more \(quiet == 1 ? "branch" : "branches") merged and on the server, nothing to do."
                              : "\(RepositoryText.counted(quiet, "branch", "branches")) merged and on the server, nothing to do.")
                             .textRole(.secondary)
@@ -189,7 +189,7 @@ private struct PlaceList: View {
                     .truncationMode(.middle)
                     .textSelection(.enabled)
                 Spacer(minLength: 8)
-                if weight > 0 {
+                if repository.hasFindings {
                     CopyButton(model: model, id: repository.path.path,
                                help: "Copy a task for an agent to sort out everything in this repository") {
                         WorkText.task(for: repository, now: now)

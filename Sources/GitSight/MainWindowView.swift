@@ -179,8 +179,8 @@ struct RepositorySidebar: View {
             }
             .tag(Self.overviewTag)
             group("Live now", live, now: now)
-            group("Work left", quiet.filter { $0.weight(now: now) > 0 }, now: now)
-            group("Clean", quiet.filter { $0.weight(now: now) == 0 }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, now: now)
+            group("Work left", quiet.filter(\.hasFindings), now: now)
+            group("Clean", quiet.filter { !$0.hasFindings }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }, now: now)
         }
     }
 
@@ -229,7 +229,7 @@ private struct RepositoryRow: View {
                 .frame(width: SidebarGrid.marker)
             Text(repository.name)
                 .lineLimit(1)
-                .selectableTint(weight > 0 ? .primary : .secondary)
+                .selectableTint(repository.hasFindings ? .primary : .secondary)
             if let change = repository.liveChange(now: now) {
                 LiveDot(date: change.date)
                     .padding(.leading, 4)

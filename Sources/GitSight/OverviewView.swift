@@ -21,11 +21,11 @@ struct OverviewView: View {
     @ViewBuilder
     private func content(now: Date, columns: OverviewColumns) -> some View {
         let all = model.filteredRepositories
-        let rows = all.filter { $0.weight(now: now) > 0 }.sorted { left, right in
+        let rows = all.filter(\.hasFindings).sorted { left, right in
             let a = model.overviewSort.key(left, now: now), b = model.overviewSort.key(right, now: now)
             return a != b ? a > b : left.weight(now: now) > right.weight(now: now)
         }
-        let clean = all.filter { $0.weight(now: now) == 0 }
+        let clean = all.filter { !$0.hasFindings }
         if rows.isEmpty, model.filter.isEmpty {
             ContentUnavailableView("Nothing left behind", systemImage: "checkmark.circle",
                                    description: Text("Every repository is committed, pushed and merged."))
@@ -165,7 +165,7 @@ private struct OverviewTotals: View {
     let now: Date
 
     var body: some View {
-        let withWork = repositories.count { $0.weight(now: now) > 0 }
+        let withWork = repositories.count(where: \.hasFindings)
         HStack(spacing: 0) {
             Text("\(withWork) of \(RepositoryText.counted(repositories.count, "repository", "repositories"))")
                 .textRole(.secondary)
