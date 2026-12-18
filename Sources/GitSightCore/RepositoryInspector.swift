@@ -912,7 +912,9 @@ public struct RepositoryInspector {
             "stash", "list", "--diff-merges=first-parent", "--no-renames", "--name-only", "-z",
             "--pretty=format:%gd%x00%H%x00%gs%x00%cI%x00%P%x00"
         ])
-        let listed = try Self.nameOnlyRecords(output, fields: 5).map { record in
+        // `git stash store` can list one stash twice; the newest entry stands for it.
+        var seen: Set<String> = []
+        let listed = try Self.nameOnlyRecords(output, fields: 5).filter { seen.insert($0.fields[1]).inserted }.map { record in
             let fields = record.fields
             guard let date = Self.date(from: fields[3]) else { throw Self.parseError(fields.joined(separator: " ")) }
             // The first parent is the commit the stash was made on.
