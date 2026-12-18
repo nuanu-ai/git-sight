@@ -158,7 +158,8 @@ enum RepositoryInspectorIntegrationTests {
             ("stashes with any names are read", WorkPlaceIntegrationTests.testStashesWithAnyNamesAreRead),
             ("weight and lead say how bad it is", WorkPlaceIntegrationTests.testWeightAndLeadSayHowBadItIs),
             ("kept work counts for nothing", KeptBranchIntegrationTests.testKeptWorkCountsForNothing),
-            ("keeping a branch hides nothing else", KeptBranchIntegrationTests.testKeepingHidesNothingElse)
+            ("keeping a branch hides nothing else", KeptBranchIntegrationTests.testKeepingHidesNothingElse),
+            ("a mark lapses when the branch moves", KeptBranchIntegrationTests.testMarkLapsesWhenTheBranchMoves)
         ] {
             await run(name: name, test, failures: &failures)
         }

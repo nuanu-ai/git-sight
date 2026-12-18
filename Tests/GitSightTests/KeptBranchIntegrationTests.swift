@@ -83,6 +83,36 @@ enum KeptBranchIntegrationTests {
         try expectEqual(kept.lead(now: now)?.kind, .unpushed, "and they lead")
     }
 
+    /// A mark holds while the branch is at the commit it was marked at. A new commit, or a branch of the same name
+    /// at another commit, is judged as before.
+    static func testMarkLapsesWhenTheBranchMoves() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try commit("attempt-a.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
+        let marks: Set<KeptBranch> = [KeptBranch(repository: repositoryURL, branch: "attempt", tip: try tip(of: "attempt", in: repositoryURL))]
+        let inspector = RepositoryInspector()
+        func attempt() throws -> String {
+            let place = try inspector.inspect(repositoryAt: repositoryURL).keeping(marks).places.first { $0.branchName == "attempt" }
+            return (place?.pieces.map { "\($0.kind) \($0.amount)" } ?? []).joined(separator: ", ") + (place?.kept.map { "kept \($0.kind) \($0.amount)" } ?? "")
+        }
+        try expectEqual(try attempt(), "kept unmerged 1", "the branch at the marked commit is kept")
+
+        try commit("attempt-b.txt", days: 0, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "origin", "attempt"])
+        try expectEqual(try attempt(), "unmerged 2", "a new commit ends the mark")
+
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["branch", "-D", "attempt"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try commit("again.txt", days: 0, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "--force", "origin", "attempt"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try expectEqual(try attempt(), "unmerged 1", "a branch of the same name at another commit is not the one kept")
+    }
+
     private static func tip(of branch: String, in repositoryURL: URL) throws -> String {
         try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "refs/heads/\(branch)"])
     }
