@@ -120,6 +120,34 @@ enum WorkPlaceIntegrationTests {
         )
     }
 
+    /// A file may be named with any byte but NUL, and a stash's message may hold control characters:
+    /// the repository is still read, and each stash still counts the files its row lists.
+    static func testStashesWithAnyNamesAreRead() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        let tracked = "a\u{1E}b.txt"
+        try write(tracked, in: repositoryURL)
+        try runGit(in: repositoryURL, ["add", tracked])
+        try runGit(in: repositoryURL, ["commit", "-m", "Add a file with a separator in its name"])
+        try write(tracked, "changed\n", in: repositoryURL)
+        try write("c\u{1F}d\ne.txt", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push", "--include-untracked", "-m", "odd\u{1E}names\u{1F}here"])
+        try write("tracked.txt", "changed\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push"])
+
+        let inspector = RepositoryInspector()
+        let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+        try expectEqual(snapshot.stashes.map(\.text), [nil, "odd\u{1E}names\u{1F}here"], "a stash keeps its message whatever it holds")
+        let stashes = snapshot.places.flatMap(\.pieces).filter { $0.kind == .stash }
+        try expectEqual(stashes.map(\.amount), [1, 2], "each stash counts its files, whatever they are named")
+        try expectEqual(
+            try stashes.map { try inspector.stashFiles(in: repositoryURL, stash: $0.stash?.hash ?? "").count },
+            [1, 2],
+            "the same files its row in the graph lists"
+        )
+    }
+
     /// The weight of a repository says how much is at risk: more files, more age and work only here weigh more.
     /// The lead is the worst piece, which says how bad the repository is.
     static func testWeightAndLeadSayHowBadItIs() throws {
