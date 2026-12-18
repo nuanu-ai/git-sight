@@ -390,7 +390,7 @@ private struct PlaceRow: View {
 
     @ViewBuilder
     private var firstLine: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if let worktree = place.worktree {
                 Image(systemName: "folder")
                     .imageScale(.small)
@@ -421,7 +421,7 @@ private struct PlaceRow: View {
     }
 
     private func secondLine(_ worktree: WorktreeSnapshot) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             if let branch = place.branchName {
                 Image(systemName: "arrow.triangle.branch")
                     .imageScale(.small)
@@ -475,7 +475,7 @@ private struct StashRow: View {
     var body: some View {
         let id = Self.id(piece)
         ListRow(id: id, selected: model.selectedListID == id, lead: piece, now: now, action: { model.select(place, piece: piece) }) {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "tray")
                     .imageScale(.small)
                     .selectableTint(.secondary)
@@ -484,7 +484,7 @@ private struct StashRow: View {
                     .truncationMode(.tail)
             }
         } second: {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: piece.stash?.branch == nil ? "smallcircle.filled.circle" : "arrow.triangle.branch")
                     .imageScale(.small)
                     .selectableTint(.secondary)
@@ -494,6 +494,7 @@ private struct StashRow: View {
                         .layoutPriority(1)
                 }
                 Text(detail)
+                    .monospacedDigit()
                     .selectableTint(.secondary)
                     .fixedSize()
             }
