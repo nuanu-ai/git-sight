@@ -16,7 +16,7 @@ public struct WorkPiece: Equatable {
     public enum Kind: Equatable { case uncommitted, unpushed, detached, stash, unmerged, leftover }
 
     public let kind: Kind
-    /// Files for uncommitted work; commits for unpushed, detached and unmerged; 1 for a stash or a leftover.
+    /// Files for uncommitted work and a stash (at least 1); commits for unpushed, detached and unmerged; 1 for a leftover.
     public let amount: Int
     /// When the work last changed.
     public let date: Date
@@ -111,7 +111,7 @@ extension RepositorySnapshot {
             if let branch, kind == .unmerged {
                 pieces.append(WorkPiece(kind: .unmerged, amount: branch.unmergedCommits, date: branch.lastCommitDate ?? now))
             }
-            pieces += stashes.map { WorkPiece(kind: .stash, amount: 1, date: $0.date, stash: $0) }
+            pieces += stashes.map { WorkPiece(kind: .stash, amount: max(1, $0.fileCount), date: $0.date, stash: $0) }
             // A merged branch within the usual cleanup lag is no work yet, as in leftoverBranches.
             if let branch, kind == .leftover, Severity(of: .leftover, lastChanged: branch.lastCommitDate ?? now, now: now) > .clean {
                 pieces.append(WorkPiece(kind: .leftover, amount: 1, date: branch.lastCommitDate ?? now))

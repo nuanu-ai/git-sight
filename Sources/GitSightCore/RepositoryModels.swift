@@ -107,13 +107,16 @@ public struct StashSnapshot: Equatable {
     public let date: Date
     /// The full hash of the commit the stash was made on.
     public let base: String?
+    /// The files it holds, untracked ones included, as `RepositoryInspector.stashFiles` lists them.
+    public let fileCount: Int
 
-    public init(name: String, hash: String, message: String, date: Date, base: String? = nil) {
+    public init(name: String, hash: String, message: String, date: Date, base: String? = nil, fileCount: Int = 0) {
         self.name = name
         self.hash = hash
         self.message = message
         self.date = date
         self.base = base
+        self.fileCount = fileCount
     }
 
     /// The branch the stash was made on, as its message names it; nil when it was made on no branch.

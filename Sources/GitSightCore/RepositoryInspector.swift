@@ -907,16 +907,39 @@ public struct RepositoryInspector {
     }
 
     private func stashes(in repositoryURL: URL) throws -> [StashSnapshot] {
+        // Each stash comes with the tracked files it holds against the commit it was made on, as `git stash show` lists them.
         let output = try git.output(in: repositoryURL, [
-            "stash", "list", "--pretty=format:%gd%x1F%H%x1F%gs%x1F%cI%x1F%P%x1E"
+            "stash", "list", "--diff-merges=first-parent", "--no-renames", "--name-only", "-z",
+            "--pretty=format:%x1E%gd%x1F%H%x1F%gs%x1F%cI%x1F%P%x1F"
         ])
-        return try Self.records(output).map { record in
-            let fields = Self.fields(record)
-            guard fields.count >= 5, let date = Self.date(from: fields[3]) else { throw Self.parseError(record) }
+        let listed = try Self.records(output).map { record in
+            let fields = record.split(separator: "\u{1F}", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
+            guard fields.count == 6, let date = Self.date(from: fields[3]) else { throw Self.parseError(record) }
             // The first parent is the commit the stash was made on.
-            let base = fields[4].split(separator: " ").first.map(String.init)
-            return StashSnapshot(name: fields[0], hash: fields[1], message: fields[2], date: date, base: base)
+            return (fields: fields, date: date, parents: fields[4].split(separator: " ").map(String.init))
         }
+        // The untracked files a `git stash -u` saved are a commit of their own, its third parent; one read covers them all.
+        let untrackedCommits = listed.compactMap { $0.parents.count > 2 ? $0.parents[2] : nil }
+        var untracked: [String: Int] = [:]
+        if !untrackedCommits.isEmpty {
+            let output = try git.output(in: repositoryURL, [
+                "log", "--no-walk=unsorted", "--root", "--no-renames", "--name-only", "-z", "--format=%x1E%H%x1F"
+            ] + untrackedCommits + ["--"])
+            for record in Self.records(output) {
+                let fields = record.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
+                if fields.count == 2 { untracked[String(fields[0])] = Self.pathCount(fields[1]) }
+            }
+        }
+        return listed.map { stash in
+            let (fields, parents) = (stash.fields, stash.parents)
+            let files = Self.pathCount(fields[5]) + (parents.count > 2 ? untracked[parents[2]] ?? 0 : 0)
+            return StashSnapshot(name: fields[0], hash: fields[1], message: fields[2], date: stash.date, base: parents.first, fileCount: files)
+        }
+    }
+
+    /// Paths listed by --name-only -z after a commit's header: each ends in a NUL, the first may follow a newline.
+    private static func pathCount(_ paths: some StringProtocol) -> Int {
+        paths.split(separator: "\0").count { $0 != "\n" }
     }
 
     private func webURL(from remote: String) -> URL? {
