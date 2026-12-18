@@ -142,6 +142,29 @@ enum KeptBranchIntegrationTests {
         try expectEqual(try attempt(), "unmerged 1", "a branch of the same name at another commit is not the one kept")
     }
 
+    /// A repository reached through a symbolic link is the same repository: a mark made through one path holds through the other.
+    static func testMarkFollowsTheRepositoryNotItsPath() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        let linkURL = fixture.root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: repositoryURL)
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try commit("attempt.txt", days: 20, in: repositoryURL)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        let tip = try tip(of: "attempt", in: repositoryURL)
+
+        let inspector = RepositoryInspector()
+        let viaLink = try inspector.inspect(repositoryAt: linkURL)
+        let viaRepository = try inspector.inspect(repositoryAt: repositoryURL)
+        let markedViaLink = KeptBranch(repository: viaLink.path, branch: "attempt", tip: tip)
+        let markedViaRepository = KeptBranch(repository: viaRepository.path, branch: "attempt", tip: tip)
+        try expectEqual(markedViaLink, markedViaRepository, "a mark made through a link is the same mark")
+        try expectEqual(viaRepository.keeping([markedViaLink]).keptBranches, ["attempt"], "a mark made through a link holds in the repository")
+        try expectEqual(viaLink.keeping([markedViaRepository]).keptBranches, ["attempt"], "and the other way round")
+    }
+
     private static func tip(of branch: String, in repositoryURL: URL) throws -> String {
         try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "refs/heads/\(branch)"])
     }
