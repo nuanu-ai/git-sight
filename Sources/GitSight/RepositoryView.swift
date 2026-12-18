@@ -51,11 +51,12 @@ private struct PlaceList: View {
     @Bindable var model: WorkspaceModel
     let repository: RepositorySnapshot
     @AppStorage("showsLeftovers") private var showsLeftovers = false
+    @AppStorage("showsKept") private var showsKept = false
     @FocusState private var isFocused: Bool
 
-    /// Branches without a worktree, by what is wrong with them.
+    /// Branches without a worktree, by what is wrong with them; the two last are folded until opened.
     private enum Group: CaseIterable {
-        case local, unmerged, leftover
+        case local, unmerged, leftover, kept
     }
 
     var body: some View {
@@ -99,12 +100,13 @@ private struct PlaceList: View {
                 }
                 .padding(.bottom, 8)
             }
-            .onChange(of: model.selectedListID, initial: true) { _, id in
-                guard let id else { return }
-                // A selected merged branch is never hidden in the collapsed group.
-                if !showsLeftovers, let place = model.selectedPlace, sections.branches.contains(where: { $0.id == place.id }),
-                   group(of: place) == .leftover, id == place.id {
-                    showsLeftovers = true
+            // Keep moves the selected branch between groups without changing the selection, so its group is watched too.
+            .onChange(of: [model.selectedListID ?? "", model.selectedPlace.map { "\(group(of: $0))" } ?? ""], initial: true) { _, _ in
+                guard let id = model.selectedListID else { return }
+                // A selected branch is never hidden in a folded group.
+                if let place = model.selectedPlace, id == place.id, sections.branches.contains(where: { $0.id == place.id }) {
+                    if group(of: place) == .leftover { showsLeftovers = true }
+                    if group(of: place) == .kept { showsKept = true }
                 }
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id) }
             }
@@ -143,7 +145,7 @@ private struct PlaceList: View {
             .sorted { $0.piece.weight(now: now) > $1.piece.weight(now: now) }
         let shownPlaces = sections.worktrees
             + Group.allCases.flatMap { group in
-                group == .leftover && !showsLeftovers ? [] : sections.branches.filter { self.group(of: $0) == group }
+                isFolded(group) ? [] : sections.branches.filter { self.group(of: $0) == group }
             }
         sections.order = shownPlaces.map { ($0, nil) } + sections.stashes.map { ($0.place, $0.piece) }
         return sections
@@ -154,7 +156,11 @@ private struct PlaceList: View {
         let kinds = Set(place.pieces.map(\.kind))
         if !kinds.isDisjoint(with: [.unpushed, .detached, .uncommitted]) { return .local }
         if kinds.contains(.unmerged) { return .unmerged }
-        return .leftover
+        return place.kept == nil ? .leftover : .kept
+    }
+
+    private func isFolded(_ group: Group) -> Bool {
+        group == .leftover && !showsLeftovers || group == .kept && !showsKept
     }
 
     /// Branches with nothing to do that the list leaves out.
@@ -262,30 +268,36 @@ private struct PlaceList: View {
             case .unmerged:
                 subtitle("not merged into \(repository.base)")
             case .leftover:
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) { showsLeftovers.toggle() }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "chevron.right")
-                            .imageScale(.small)
-                            .rotationEffect(.degrees(showsLeftovers ? 90 : 0))
-                        Text("merged, safe to remove · \(places.count)")
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .textRole(.secondary)
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 24)
-                .padding(.leading, 40)
-                .accessibilityValue(showsLeftovers ? "shown" : "hidden")
+                fold("merged, safe to remove · \(places.count)", shown: $showsLeftovers)
+            case .kept:
+                fold("kept on purpose · \(places.count)", shown: $showsKept)
             }
-            if group != .leftover || showsLeftovers {
+            if !isFolded(group) {
                 ForEach(places, id: \.id) { place in
                     PlaceRow(model: model, repository: repository, place: place, now: now)
                 }
             }
         }
+    }
+
+    private func fold(_ title: String, shown: Binding<Bool>) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { shown.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.right")
+                    .imageScale(.small)
+                    .rotationEffect(.degrees(shown.wrappedValue ? 90 : 0))
+                Text(title)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .textRole(.secondary)
+        .foregroundStyle(.secondary)
+        .frame(minHeight: 24)
+        .padding(.leading, 40)
+        .accessibilityValue(shown.wrappedValue ? "shown" : "hidden")
     }
 
     private func subtitle(_ text: String) -> some View {
@@ -429,6 +441,13 @@ private struct PlaceRow: View {
                 Text(branch)
                     .truncationMode(.middle)
                     .layoutPriority(1)
+                if place.kept != nil {
+                    Image(systemName: "bookmark.fill")
+                        .imageScale(.small)
+                        .selectableTint(.secondary)
+                        .help("Kept on purpose")
+                        .accessibilityLabel("kept on purpose")
+                }
             } else {
                 Image(systemName: "smallcircle.filled.circle")
                     .imageScale(.small)
@@ -545,6 +564,8 @@ private struct CopyButton: View {
     let model: WorkspaceModel
     let id: String
     let help: String
+    /// Only the icon, where the pane is too narrow for the label.
+    var compact = false
     let text: () -> String
 
     var body: some View {
@@ -555,12 +576,41 @@ private struct CopyButton: View {
             HStack(spacing: 6) {
                 Image(systemName: copied ? "checkmark" : "doc.on.clipboard")
                     .frame(width: 16)
-                Text("Copy task")
+                if !compact { Text("Copy task") }
             }
         }
         .buttonStyle(.bordered)
         .help(help)
+        .accessibilityLabel("Copy task")
         .accessibilityValue(copied ? "Copied" : "")
+    }
+}
+
+/// Keeps the selected branch on purpose, or stops keeping it. The icon fills when it is kept; the label stays.
+private struct KeepButton: View {
+    let model: WorkspaceModel
+    let repository: RepositorySnapshot
+    let place: WorkPlace
+    /// Only the icon, where the pane is too narrow for the label.
+    var compact = false
+
+    var body: some View {
+        let kept = place.kept != nil
+        Button {
+            model.toggleKeep(place, in: repository)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: kept ? "bookmark.fill" : "bookmark")
+                    .frame(width: 16)
+                if !compact { Text("Keep") }
+            }
+        }
+        .buttonStyle(.bordered)
+        .help(kept
+              ? "Kept on purpose until the branch gets a new commit. Click to count it again."
+              : "Keep this branch on purpose. Its work on the server stops counting until the branch gets a new commit. git-sight remembers this itself and writes nothing to the repository.")
+        .accessibilityLabel("Keep branch on purpose")
+        .accessibilityValue(kept ? "Kept" : "Not kept")
     }
 }
 
@@ -701,22 +751,32 @@ private struct SelectionHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                what
-                Spacer(minLength: 8)
-                if !place.pieces.isEmpty {
-                    CopyButton(model: model, id: place.id, help: "Copy a task for an agent to sort out only this") {
-                        model.task(for: place) ?? ""
-                    }
-                }
+            // Where the pane is narrow the buttons' labels go first, then the worktree's folder, which the list
+            // and the path below name too. The buttons keep the trailing edge in every layout.
+            ViewThatFits(in: .horizontal) {
+                titleRow(compact: false, folder: true)
+                titleRow(compact: true, folder: true)
+                titleRow(compact: true, folder: false)
             }
-            if place.pieces.isEmpty {
+            if place.pieces.isEmpty && place.kept == nil {
                 Text(WorkText.clean(place))
                     .foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(place.pieces.enumerated()), id: \.offset) { _, piece in
                         FactButton(model: model, repository: repository, place: place, piece: piece)
+                    }
+                    if let kept = place.kept {
+                        HStack(spacing: 8) {
+                            Image(systemName: "bookmark.fill")
+                                .imageScale(.small)
+                                .frame(width: 16)
+                            Text(WorkText.kept(kept, repository: repository))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .frame(minHeight: 24)
                     }
                 }
                 .padding(.leading, -6)
@@ -750,8 +810,31 @@ private struct SelectionHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private func titleRow(compact: Bool, folder: Bool) -> some View {
+        HStack(spacing: 8) {
+            what(folder: folder)
+            Spacer(minLength: 8)
+            actions(compact: compact)
+        }
+    }
+
+    private func actions(compact: Bool) -> some View {
+        HStack(spacing: 8) {
+            if !place.pieces.isEmpty {
+                CopyButton(model: model, id: place.id, help: "Copy a task for an agent to sort out only this", compact: compact) {
+                    model.task(for: place) ?? ""
+                }
+            }
+            // Last, so it stays under the pointer when keeping takes "Copy task" away.
+            if place.canKeep {
+                KeepButton(model: model, repository: repository, place: place, compact: compact)
+            }
+        }
+        .fixedSize()
+    }
+
     @ViewBuilder
-    private var what: some View {
+    private func what(folder: Bool) -> some View {
         let color = RepositoryGraph.laneColors[0]
         if place.isDeletedBranch, let stash = place.pieces.first?.stash {
             HStack(spacing: 6) {
@@ -765,7 +848,7 @@ private struct SelectionHeader: View {
             .textRole(.title)
         } else {
             HStack(spacing: 6) {
-                if let worktree = place.worktree {
+                if folder, let worktree = place.worktree {
                     LabelPill(label: .folder(worktree.path.lastPathComponent), color: color, role: .primary)
                 }
                 if let name = place.branchName {

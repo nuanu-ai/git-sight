@@ -17,6 +17,8 @@ final class WorkspaceModel {
     /// The repository on screen when the app quit, opened again after the first scan.
     private static let openRepositoryKey = "openRepositoryPath"
     private static let everyBranchKey = "graphShowsEveryBranch"
+    /// Branches kept on purpose. They live in the app's own defaults, never in a repository.
+    private static let marksKey = "keptBranches"
     /// Coming back to the app rescans only if the last result is older than this.
     private static let refreshInterval: TimeInterval = 60
     /// A window left open rescans this often, for new repositories and work that aged into a new verdict.
@@ -47,6 +49,9 @@ final class WorkspaceModel {
     private(set) var selectedPath: URL?
     /// The worktree or branch selected in the repository's list.
     private(set) var selectedPlaceID: String?
+    /// The branches the owner keeps on purpose, as they were when marked.
+    private(set) var marks: Set<KeptBranch> = UserDefaults.standard.data(forKey: WorkspaceModel.marksKey)
+        .flatMap { try? JSONDecoder().decode(Set<KeptBranch>.self, from: $0) } ?? []
 
     /// Whether the graph shows every branch, or only the branches checked out in worktrees, their copies on the
     /// server and the base, as VS Code does. Off until the user turns it on in the View menu.
@@ -227,6 +232,7 @@ final class WorkspaceModel {
         scanFailures = result.failures
         let firstScan = lastScanDate == nil
         lastScanDate = Date()
+        prune(result.repositories)
         show(result.repositories)
         if firstScan, selectedPath == nil, let path = UserDefaults.standard.string(forKey: Self.openRepositoryKey),
            let repository = repositories.first(where: { $0.path.path == path }) {
@@ -242,7 +248,7 @@ final class WorkspaceModel {
     private func show(_ snapshots: [RepositorySnapshot], changed: Set<URL>? = nil) {
         let now = Date()
         let previous = selectedRepository
-        repositories = snapshots.sorted {
+        repositories = snapshots.map { $0.keeping(marks) }.sorted {
             let left = $0.weight(now: now), right = $1.weight(now: now)
             if left != right { return left > right }
             return $0.name.localizedStandardCompare($1.name) == .orderedAscending
@@ -299,6 +305,30 @@ final class WorkspaceModel {
             || old.worktrees.map { $0.dirtyFileCount > 0 } != new.worktrees.map { $0.dirtyFileCount > 0 }
     }
 
+    /// Drops the marks that can never hold again: their repository was just read, and the branch moved or went.
+    /// A repository that could not be read, or was not looked at, keeps its marks.
+    private func prune(_ read: [RepositorySnapshot]) {
+        let lapsed = marks.filter { mark in read.contains { $0.path.path == mark.repository && !mark.holds(in: $0) } }
+        guard !lapsed.isEmpty else { return }
+        marks.subtract(lapsed)
+        storeMarks()
+    }
+
+    private func storeMarks() {
+        UserDefaults.standard.set(try? JSONEncoder().encode(marks), forKey: Self.marksKey)
+    }
+
+    /// Keeps the place's branch on purpose at the commit it is at, or stops keeping it. Only the app remembers.
+    func toggleKeep(_ place: WorkPlace, in repository: RepositorySnapshot) {
+        guard let branch = place.branch, let tip = branch.tip else { return }
+        let keep = place.kept == nil
+        marks = marks.filter { $0.repository != repository.path.path || $0.branch != branch.name }
+        if keep { marks.insert(KeptBranch(repository: repository.path, branch: branch.name, tip: tip)) }
+        storeMarks()
+        // The same places with their work counted again or not; the selection stays on its row.
+        show(repositories, changed: [])
+    }
+
     private func watch() {
         watcher = RepositoryWatcher(repositories: repositories) { [weak self] paths in
             Task { @MainActor in self?.repositoriesChanged(paths) }
@@ -326,6 +356,7 @@ final class WorkspaceModel {
                         updated[index] = snapshot
                     }
                 }
+                self.prune(snapshots)
                 let worktreesBefore = Set(self.repositories.flatMap { $0.worktrees.map(\.path) })
                 self.show(updated, changed: paths)
                 // A new or removed worktree needs a watcher that covers it.

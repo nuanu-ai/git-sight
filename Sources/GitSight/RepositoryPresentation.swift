@@ -248,7 +248,14 @@ extension WorkPlace {
     var isDeletedBranch: Bool { worktree == nil && branch == nil }
 
     /// A branch or deleted branch with nothing but stashes: the list shows it by its stashes alone.
-    var isOnlyStashes: Bool { worktree == nil && !pieces.isEmpty && pieces.allSatisfy { $0.kind == .stash } }
+    /// A kept branch has a row of its own, where it can be found and no longer kept.
+    var isOnlyStashes: Bool { worktree == nil && kept == nil && !pieces.isEmpty && pieces.allSatisfy { $0.kind == .stash } }
+
+    /// A branch whose unmerged or merged work the owner can keep on purpose, or already keeps. Commits only on
+    /// this Mac are never merge work, so such a branch is never offered.
+    var canKeep: Bool {
+        kept != nil || (branch?.tip != nil && pieces.contains { $0.kind == .unmerged || $0.kind == .leftover })
+    }
 
     /// How a list row names the branch, or what HEAD is on.
     var branchLabel: String { branchName ?? (isDeletedBranch ? "no branch" : "detached HEAD") }
@@ -276,6 +283,13 @@ enum WorkText {
             let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing else is in the worktree, so it and the branch can go"
             return "Merged into \(repository.base) \(RepositoryText.ago(piece.date, now: now)). \(rest)"
         }
+    }
+
+    /// The work a kept branch keeps, one line above the graph.
+    static func kept(_ piece: WorkPiece, repository: RepositorySnapshot, now: Date = Date()) -> String {
+        piece.kind == .leftover
+            ? "Kept on purpose, merged into \(repository.base) \(RepositoryText.ago(piece.date, now: now))"
+            : "Kept on purpose, with \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
     }
 
     static func clean(_ place: WorkPlace) -> String {
