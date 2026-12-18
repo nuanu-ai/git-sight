@@ -363,7 +363,7 @@ private struct PlaceRow: View {
                 Image(systemName: "tray")
                     .imageScale(.small)
                     .selectableTint(.secondary)
-                Text("\"\(stash.text)\"")
+                Text(stash.text.map { "\"\($0)\"" } ?? "Unnamed stash")
                     .fontWeight(.medium)
                     .truncationMode(.tail)
                     .layoutPriority(1)
@@ -557,7 +557,7 @@ private struct GraphPane: View {
         }
         let stashes = repository.stashes.compactMap { stash -> GraphExtra? in
             guard let base = stash.base else { return nil }
-            return GraphExtra(id: .stash(stash.hash), kind: .stash, anchor: base, text: "Stash \"\(stash.text)\"", date: stash.date)
+            return GraphExtra(id: .stash(stash.hash), kind: .stash, anchor: base, text: stash.titleWithBranch, date: stash.date)
         }
         return worktrees + stashes
     }
@@ -674,7 +674,7 @@ private struct SelectionHeader: View {
                 Image(systemName: "tray")
                     .foregroundStyle(.secondary)
                 let count = place.pieces.count { $0.kind == .stash }
-                Text(count > 1 ? "\(count) stashes from \(place.branchLabel)" : "Stash \"\(stash.text)\"")
+                Text(count > 1 ? "\(count) stashes from \(place.branchLabel)" : stash.title)
                     .fontWeight(.semibold)
                     .lineLimit(1)
             }

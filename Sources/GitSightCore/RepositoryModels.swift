@@ -119,8 +119,9 @@ public struct StashSnapshot: Equatable {
     /// The branch the stash was made on, as its message names it; nil when it was made on no branch.
     public var branch: String? { parsedMessage?.branch }
 
-    /// The message without the branch git writes before it.
-    public var text: String { parsedMessage?.text ?? message }
+    /// The words the stash was saved with, without the branch git writes before them; nil for a plain
+    /// `git stash`, whose message only repeats the commit it was made on.
+    public var text: String? { message.hasPrefix("WIP on ") ? nil : parsedMessage?.text ?? message }
 
     /// git writes "On <branch>: <message>", or "WIP on <branch>: <hash> <subject>" without one.
     /// A branch name never holds ": ".

@@ -198,9 +198,12 @@ extension WorkPiece.Kind {
     }
 }
 
-extension WorkPiece {
-    /// The stash's own words, without git's "On main:" prefix.
-    var stashText: String { stash?.text ?? "" }
+extension StashSnapshot {
+    /// `Stash "<its words>"`, or "Unnamed stash" for a plain `git stash`.
+    var title: String { text.map { "Stash \"\($0)\"" } ?? "Unnamed stash" }
+
+    /// The title, with the branch for an unnamed stash, where nothing else names it.
+    var titleWithBranch: String { text == nil ? title + (branch.map { " on \($0)" } ?? "") : title }
 }
 
 /// What the weight is made of, for the popover next to it.
@@ -265,7 +268,7 @@ enum WorkText {
         case .unmerged:
             return "\(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
         case .stash:
-            return "Stash \"\(piece.stashText)\", \(RepositoryText.ago(piece.date, now: now))"
+            return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
             let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing else is in the worktree, so it and the branch can go"
             return "Merged into \(repository.base) \(RepositoryText.ago(piece.date, now: now)). \(rest)"
@@ -283,7 +286,7 @@ enum WorkText {
         case .unpushed: return "\(RepositoryText.commits(piece.amount)) not on the server"
         case .detached: return "\(RepositoryText.commits(piece.amount)) on no branch"
         case .unmerged: return "\(RepositoryText.commits(piece.amount)) not merged into \(repository.base)"
-        case .stash: return "stash \"\(piece.stashText)\""
+        case .stash: return piece.stash?.text.map { "stash \"\($0)\"" } ?? "unnamed stash"
         case .leftover: return "merged into \(repository.base)"
         }
     }
@@ -316,7 +319,7 @@ enum WorkText {
                 lines.append("- \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have, the latest from \(RepositoryText.ago(piece.date, now: now)).")
             case .stash:
                 if let stash = piece.stash {
-                    lines.append("- The stash \"\(stash.text)\" from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash); `git stash show -p --include-untracked \(stash.hash)` shows it.")
+                    lines.append("- " + (stash.text.map { "The stash \"\($0)\"" } ?? "An unnamed stash") + " from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash); `git stash show -p --include-untracked \(stash.hash)` shows it.")
                 }
             case .leftover:
                 lines.append("- The branch is already merged into \(repository.base)" + (place.worktree == nil ? "." : ", and the worktree holds nothing else."))
