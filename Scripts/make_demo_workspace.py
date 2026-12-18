@@ -75,9 +75,21 @@ def billing_service():
 
 
 def mobile_app():
-    # Abandoned: a stash from last week and edits nobody touched for five days.
+    # Abandoned: stashes named and unnamed, one on a deleted branch, and edits nobody touched for five days.
     repo = repository("mobile-app", days_ago=60)
+    git(repo, "checkout", "-b", "spike/dark-mode")
+    write(repo, "src/module2.txt", "Dark mode colors\n")
+    git(repo, "stash", "push", "-m", "dark mode colors", days_ago=40)
+    git(repo, "checkout", "-b", "feature/push-notifications", "main")
+    commit(repo, "src/push.txt", "Register for push notifications", 21)
+    write(repo, "src/module3.txt", "Ask before the first notification\n")
+    write(repo, "src/push.txt", "Register on launch\n")
+    write(repo, "src/PushPrompt.txt", "Prompt copy\n")
+    git(repo, "stash", "push", "--include-untracked", days_ago=20)
+    git(repo, "checkout", "main")
+    git(repo, "branch", "-D", "spike/dark-mode")
     write(repo, "src/module0.txt", "Try a shorter onboarding\n")
+    write(repo, "src/module2.txt", "Skip the tour\n")
     git(repo, "stash", "push", "-m", "try a shorter onboarding", days_ago=9)
     write(repo, "src/module1.txt", "Rename settings screens\n", days_ago=5)
     write(repo, "src/settings/Profile.txt", "Profile screen\n", days_ago=5)

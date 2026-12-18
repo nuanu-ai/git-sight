@@ -78,10 +78,10 @@ private struct PlaceList: View {
                             }
                         }
                     }
-                    if !sections.deleted.isEmpty {
-                        section("Stashes from deleted branches", systemImage: "tray", count: sections.deleted.count) {
-                            ForEach(sections.deleted, id: \.id) { place in
-                                PlaceRow(model: model, repository: repository, place: place, now: now)
+                    if !sections.stashes.isEmpty {
+                        section("Stashes", systemImage: "tray", count: sections.stashes.count) {
+                            ForEach(sections.stashes, id: \.piece.stash?.hash) { stash in
+                                StashRow(model: model, place: stash.place, piece: stash.piece, now: now)
                             }
                         }
                     }
@@ -99,7 +99,7 @@ private struct PlaceList: View {
                 }
                 .padding(.bottom, 8)
             }
-            .onChange(of: model.selectedPlaceID) { _, id in
+            .onChange(of: model.selectedListID) { _, id in
                 guard let id else { return }
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id) }
             }
@@ -115,9 +115,9 @@ private struct PlaceList: View {
     private struct Sections {
         var worktrees: [WorkPlace] = []
         var branches: [WorkPlace] = []
-        var deleted: [WorkPlace] = []
-        /// Rows in the order they are on screen, for the arrow keys.
-        var order: [WorkPlace] = []
+        var stashes: [(place: WorkPlace, piece: WorkPiece)] = []
+        /// Rows in the order they are on screen, for the arrow keys: a place, or a place and one of its stashes.
+        var order: [(place: WorkPlace, piece: WorkPiece?)] = []
     }
 
     private func sections(now: Date) -> Sections {
@@ -133,19 +133,21 @@ private struct PlaceList: View {
                 || (place.worktree?.name ?? "").localizedCaseInsensitiveContains(model.filter)
         }
         sections.worktrees = places.filter { $0.worktree != nil }.sorted(by: heaviest)
-        sections.branches = places.filter { $0.worktree == nil && $0.branch != nil }.sorted(by: heaviest)
-        sections.deleted = places.filter(\.isDeletedBranch).sorted(by: heaviest)
-        sections.order = sections.worktrees
+        sections.branches = places.filter { $0.worktree == nil && $0.branch != nil && !$0.isOnlyStashes }.sorted(by: heaviest)
+        sections.stashes = places.flatMap { place in place.pieces.filter { $0.kind == .stash }.map { (place, $0) } }
+            .sorted { $0.piece.weight(now: now) > $1.piece.weight(now: now) }
+        let shownPlaces = sections.worktrees
             + Group.allCases.flatMap { group in
                 group == .leftover && !showsLeftovers ? [] : sections.branches.filter { self.group(of: $0) == group }
             }
-            + sections.deleted
+        sections.order = shownPlaces.map { ($0, nil) } + sections.stashes.map { ($0.place, $0.piece) }
         return sections
     }
 
+    /// By the branch's own work; its stashes are in their own section.
     private func group(of place: WorkPlace) -> Group {
         let kinds = Set(place.pieces.map(\.kind))
-        if !kinds.isDisjoint(with: [.unpushed, .detached, .stash, .uncommitted]) { return .local }
+        if !kinds.isDisjoint(with: [.unpushed, .detached, .uncommitted]) { return .local }
         if kinds.contains(.unmerged) { return .unmerged }
         return .leftover
     }
@@ -156,11 +158,11 @@ private struct PlaceList: View {
         return repository.branches.count { !$0.hasWorktree && !shown.contains($0.name) }
     }
 
-    private func move(by step: Int, in order: [WorkPlace]) -> KeyPress.Result {
+    private func move(by step: Int, in order: [(place: WorkPlace, piece: WorkPiece?)]) -> KeyPress.Result {
         guard !order.isEmpty else { return .ignored }
-        let index = order.firstIndex { $0.id == model.selectedPlaceID }.map { $0 + step } ?? 0
+        let index = order.firstIndex { $0.piece.map(StashRow.id) ?? $0.place.id == model.selectedListID }.map { $0 + step } ?? 0
         guard order.indices.contains(index) else { return .handled }
-        model.select(order[index])
+        model.select(order[index].place, piece: order[index].piece)
         return .handled
     }
 
@@ -290,38 +292,53 @@ private struct PlaceList: View {
     }
 }
 
-/// A worktree on two lines, its folder and then its branch; a branch or a deleted branch's stash on one.
-private struct PlaceRow: View {
-    let model: WorkspaceModel
-    let repository: RepositorySnapshot
-    let place: WorkPlace
+/// The grid every row of the list shares: the verdict's dot, the first line with the age on the right in the
+/// verdict's color, and an optional second line that runs the full width, under the age too.
+private struct ListRow<First: View, Second: View>: View {
+    let id: String
+    let selected: Bool
+    /// The piece whose verdict and age the row shows.
+    let lead: WorkPiece?
     let now: Date
+    let action: () -> Void
+    let first: First
+    let second: Second?
+
+    init(id: String, selected: Bool, lead: WorkPiece?, now: Date, action: @escaping () -> Void,
+         @ViewBuilder first: () -> First, @ViewBuilder second: () -> Second) {
+        (self.id, self.selected, self.lead, self.now, self.action) = (id, selected, lead, now, action)
+        self.first = first()
+        self.second = second()
+    }
+
+    @AppStorage(TextRole.sizeKey) private var textSize = TextRole.standardSize
 
     var body: some View {
-        let selected = model.selectedPlaceID == place.id
-        let lead = place.lead(now: now)
+        let lineHeight = (textSize * 1.4).rounded()
         HStack(alignment: .top, spacing: 8) {
             VerdictDot(verdict: lead?.verdict(now: now))
                 .frame(width: 16, height: lineHeight)
             VStack(alignment: .leading, spacing: 2) {
-                firstLine
-                    .frame(height: lineHeight)
-                if let worktree = place.worktree {
-                    secondLine(worktree)
+                HStack(spacing: 8) {
+                    first
+                    Spacer(minLength: 0)
+                    // The age counts on between rescans, and its color with it.
+                    TimelineView(.everyMinute) { _ in
+                        let now = Date()
+                        Text(RepositoryText.age(lead?.date, now: now))
+                            .textRole(.secondary)
+                            .monospacedDigit()
+                            .fontWeight(lead?.verdict(now: now) == .forgotten ? .semibold : .regular)
+                            .selectableTint(lead.map { $0.verdict(now: now).textColor } ?? .secondary)
+                    }
+                    .fixedSize()
+                }
+                .frame(height: lineHeight)
+                if let second {
+                    second
                         .frame(height: lineHeight)
                 }
             }
-            Spacer(minLength: 8)
-            // The age counts on between rescans, and its color with it.
-            TimelineView(.everyMinute) { _ in
-                let now = Date()
-                Text(RepositoryText.age(lead?.date, now: now))
-                    .textRole(.secondary)
-                    .monospacedDigit()
-                    .fontWeight(lead?.verdict(now: now) == .forgotten ? .semibold : .regular)
-                    .selectableTint(lead.map { $0.verdict(now: now).textColor } ?? .secondary)
-            }
-            .frame(height: lineHeight)
         }
         .lineLimit(1)
         .padding(.horizontal, 8)
@@ -331,14 +348,40 @@ private struct PlaceRow: View {
         .foregroundStyle(selected ? Color.white : Color.primary)
         .padding(.horizontal, 8)
         .contentShape(Rectangle())
-        .onTapGesture { model.select(place) }
-        .id(place.id)
+        .onTapGesture(perform: action)
+        .id(id)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
+}
 
-    @AppStorage(TextRole.sizeKey) private var textSize = TextRole.standardSize
-    private var lineHeight: CGFloat { (textSize * 1.4).rounded() }
+extension ListRow where Second == EmptyView {
+    init(id: String, selected: Bool, lead: WorkPiece?, now: Date, action: @escaping () -> Void, @ViewBuilder first: () -> First) {
+        (self.id, self.selected, self.lead, self.now, self.action) = (id, selected, lead, now, action)
+        self.first = first()
+        self.second = nil
+    }
+}
+
+/// A worktree on two lines, its folder and then its branch; a branch on one.
+private struct PlaceRow: View {
+    let model: WorkspaceModel
+    let repository: RepositorySnapshot
+    let place: WorkPlace
+    let now: Date
+
+    var body: some View {
+        let (id, selected, lead) = (place.id, model.selectedListID == place.id, place.lead(now: now))
+        if let worktree = place.worktree {
+            ListRow(id: id, selected: selected, lead: lead, now: now, action: { model.select(place) }) {
+                firstLine
+            } second: {
+                secondLine(worktree)
+            }
+        } else {
+            ListRow(id: id, selected: selected, lead: lead, now: now, action: { model.select(place) }) { firstLine }
+        }
+    }
 
     @ViewBuilder
     private var firstLine: some View {
@@ -359,18 +402,6 @@ private struct PlaceRow: View {
                     if now.timeIntervalSince(piece.date) < RepositorySnapshot.liveWindow { LiveDot(date: piece.date) }
                     WorkChip(model: model, place: place, pieces: [piece], repository: repository, now: now)
                 }
-            } else if place.isDeletedBranch, let stash = place.pieces.first?.stash {
-                Image(systemName: "tray")
-                    .imageScale(.small)
-                    .selectableTint(.secondary)
-                Text(stash.text.map { "\"\($0)\"" } ?? "Unnamed stash")
-                    .fontWeight(.medium)
-                    .truncationMode(.tail)
-                    .layoutPriority(1)
-                if let branch = stash.branch {
-                    Text("from \(branch)").textRole(.secondary).selectableTint(.secondary)
-                }
-                branchChips
             } else {
                 Image(systemName: "arrow.triangle.branch")
                     .imageScale(.small)
@@ -406,6 +437,7 @@ private struct PlaceRow: View {
     }
 
     /// The branch's own work; uncommitted files belong to the worktree's line, stashes share one chip.
+    /// The chip is only a link: the Stashes section lists each stash with its files.
     @ViewBuilder
     private var branchChips: some View {
         let own = place.pieces.filter { $0.kind != .uncommitted && $0.kind != .stash }
@@ -419,7 +451,53 @@ private struct PlaceRow: View {
     }
 }
 
-/// An icon and a number for one kind of work. A click selects the row and opens that work in the graph.
+/// A stash on two lines: its name, then the branch it was made on and its files.
+private struct StashRow: View {
+    let model: WorkspaceModel
+    let place: WorkPlace
+    let piece: WorkPiece
+    let now: Date
+
+    static func id(_ piece: WorkPiece) -> String { "stash:\(piece.stash?.hash ?? "")" }
+
+    /// After the branch: "· 2 files", "· deleted · 2 files", or "no branch · 2 files" where there is none.
+    private var detail: String {
+        let files = RepositoryText.files(piece.amount)
+        if piece.stash?.branch == nil { return "no branch · \(files)" }
+        return place.isDeletedBranch ? "· deleted · \(files)" : "· \(files)"
+    }
+
+    var body: some View {
+        let id = Self.id(piece)
+        ListRow(id: id, selected: model.selectedListID == id, lead: piece, now: now, action: { model.select(place, piece: piece) }) {
+            HStack(spacing: 6) {
+                Image(systemName: "tray")
+                    .imageScale(.small)
+                    .selectableTint(.secondary)
+                Text(piece.stash?.text.map { "\"\($0)\"" } ?? "Unnamed stash")
+                    .fontWeight(.medium)
+                    .truncationMode(.tail)
+            }
+        } second: {
+            HStack(spacing: 6) {
+                Image(systemName: piece.stash?.branch == nil ? "smallcircle.filled.circle" : "arrow.triangle.branch")
+                    .imageScale(.small)
+                    .selectableTint(.secondary)
+                if let branch = piece.stash?.branch {
+                    Text(branch)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
+                }
+                Text(detail)
+                    .selectableTint(.secondary)
+                    .fixedSize()
+            }
+        }
+    }
+}
+
+/// An icon and a number for one kind of work, or the tray alone for a branch's stashes, which the Stashes
+/// section counts. A click selects the row and opens that work in the graph.
 private struct WorkChip: View {
     let model: WorkspaceModel
     let place: WorkPlace
@@ -439,8 +517,8 @@ private struct WorkChip: View {
                     .imageScale(.small)
                 if piece.kind == .leftover {
                     Text("merged")
-                } else if piece.kind != .stash || pieces.count > 1 {
-                    Text((piece.kind == .stash ? pieces.count : piece.amount).formatted())
+                } else if piece.kind != .stash {
+                    Text(piece.amount.formatted())
                         .fontWeight(verdict == .forgotten ? .semibold : .medium)
                         .monospacedDigit()
                 }
@@ -674,7 +752,7 @@ private struct SelectionHeader: View {
                 Image(systemName: "tray")
                     .foregroundStyle(.secondary)
                 let count = place.pieces.count { $0.kind == .stash }
-                Text(count > 1 ? "\(count) stashes from \(place.branchLabel)" : stash.title)
+                Text(count > 1 ? "\(count) stashes from \(place.branchLabel)" : stash.titleWithBranch)
                     .fontWeight(.semibold)
                     .lineLimit(1)
             }

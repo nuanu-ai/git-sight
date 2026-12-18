@@ -396,7 +396,7 @@ struct WeightInfo: View {
             Text("size × age × risk")
                 .fontWeight(.semibold)
                 .padding(.vertical, 4)
-            Text("Size is the number of files for uncommitted work and the number of commits for the rest. A stash or a merged branch counts as one.")
+            Text("Size is the number of files for uncommitted work and stashes, and the number of commits for the rest. A merged branch counts as one.")
                 .foregroundStyle(.secondary)
             scale("Age", WeightScale.ages)
             scale("Risk", WeightScale.risks)

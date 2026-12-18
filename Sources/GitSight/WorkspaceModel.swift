@@ -68,7 +68,7 @@ final class WorkspaceModel {
     /// The line of history that holds the selection, checked against each read of all branches.
     private var selectedLine: HistoryScope?
     /// The selection's row, scrolled to again when the graph switches lines: the old graph may have used up `focusRow`.
-    private var selectedRow: GraphRowID?
+    private(set) var selectedRow: GraphRowID?
     private(set) var historyError: String?
     /// How many commits the history reads; grows as the user scrolls to its end.
     private var historyLimit = RepositoryInspector.historyPage
@@ -121,6 +121,12 @@ final class WorkspaceModel {
 
     var selectedPlace: WorkPlace? {
         selectedRepository?.places.first { $0.id == selectedPlaceID }
+    }
+
+    /// The row selected in the repository's list: a stash's own, when the selection opened one, else the place's.
+    var selectedListID: String? {
+        if case .stash(let hash) = selectedRow { return "stash:\(hash)" }
+        return selectedPlaceID
     }
 
     var filteredRepositories: [RepositorySnapshot] {
@@ -238,6 +244,10 @@ final class WorkspaceModel {
             return
         }
         guard changed?.contains(path) ?? true else { return }
+        if case .stash(let hash) = selectedRow, !repository.stashes.contains(where: { $0.hash == hash }) {
+            // The stash went; its place stays selected.
+            selectedRow = nil
+        }
         if let place = selectedPlace {
             // A detached HEAD moves on and a stash goes; the line follows them.
             selectedLine = line(of: place, row: selectedRow)
@@ -351,10 +361,11 @@ final class WorkspaceModel {
             ?? repository.places.first
     }
 
-    /// Selects a place and opens one of its rows: the piece's, or its uncommitted files or stash, whichever comes first.
+    /// Selects a place and opens one of its rows: the piece's, or its uncommitted files, or its first stash
+    /// when stashes are all it holds and so it has no row of its own in the list.
     func select(_ place: WorkPlace, piece: WorkPiece? = nil) {
         selectedPlaceID = place.id
-        let target = piece ?? place.pieces.first { $0.kind == .uncommitted || $0.kind == .stash }
+        let target = piece ?? place.pieces.first { $0.kind == .uncommitted } ?? (place.isOnlyStashes ? place.pieces.first : nil)
         let row = target.flatMap { row(for: $0, in: place) } ?? tipRow(of: place)
         closeDiff()
         // A place with nothing of its own on the graph is scrolled to, not opened.

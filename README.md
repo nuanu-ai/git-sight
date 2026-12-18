@@ -19,18 +19,18 @@ git-sight asks for you. Point it at the folder with your repositories and it sho
 | **Uncommitted files** | in any worktree, dated by the newest change |
 | **Unpushed commits** | on local branches, against every remote, not just the upstream |
 | **Orphaned commits** | on a detached HEAD that no branch, tag or remote holds |
-| **Stashes** | pinned by hash, so stashing again does not shuffle them |
+| **Stashes** | by the name you gave them, or as unnamed, with the files they hold; pinned by hash, so stashing again does not shuffle them |
 | **Unmerged branches** | pushed, but never made it into the default branch; squash merges count as merged |
 | **Leftovers** | merged branches and the agent worktrees still holding them |
 
 Work that exists only on this machine gets a verdict by age: **In progress** for the first three days, **Abandoned** after that (a stash after one day), **Forgotten** after a month. A pushed branch that never got merged ages slower: two weeks in progress, abandoned after that, forgotten after two months. Leftovers lose nothing, so they are only ever **Clutter**.
 
-Repositories are sorted by weight: size × age × risk. Size is files for uncommitted work and commits for the rest. Age grows on a log scale: a week counts almost three times as much as today, three months about six times. Work on the server counts for less than work only on this Mac, and leftovers for less still.
+Repositories are sorted by weight: size × age × risk. Size is files for uncommitted work and stashes (untracked files included), commits for unpushed and unmerged work, and one for a leftover. Age grows on a log scale: a week counts almost three times as much as today, three months about six times. Work on the server counts for less than work only on this Mac, and leftovers for less still.
 
 ## One screen for all of it
 
 - **Overview.** A row per repository and a bubble per kind of work, sized by how much there is and colored by its verdict. Click a bubble to open that work.
-- **Worktrees and branches.** Each repository lists its worktrees, then branches without a worktree, then stashes whose branch is gone. Every chip jumps to its spot in the graph.
+- **Worktrees, branches and stashes.** Each repository lists its worktrees, then branches without a worktree, then every stash with the branch it was made on, even a deleted one. Every row and chip jumps to its spot in the graph.
 - **The graph.** All branches, remote branches, tags and worktrees, drawn the way VS Code draws it. Uncommitted files and stashes get rows of their own above the commit they sit on. Commits the server lacks sit on an orange band.
 - **Live.** An FSEvents watcher rereads only the repository that changed. Edits, commits and stashes show up within a second, and repositories touched in the last 15 minutes move up under "Live now".
 - **Files and diffs.** Click a row in the graph and its files open under it. Click a file and its diff opens below.

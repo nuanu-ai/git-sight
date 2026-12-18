@@ -247,6 +247,9 @@ extension WorkPlace {
     /// A stash whose branch is gone, the only kind of place with neither worktree nor branch.
     var isDeletedBranch: Bool { worktree == nil && branch == nil }
 
+    /// A branch or deleted branch with nothing but stashes: the list shows it by its stashes alone.
+    var isOnlyStashes: Bool { worktree == nil && !pieces.isEmpty && pieces.allSatisfy { $0.kind == .stash } }
+
     /// How a list row names the branch, or what HEAD is on.
     var branchLabel: String { branchName ?? (isDeletedBranch ? "no branch" : "detached HEAD") }
 }
@@ -268,7 +271,7 @@ enum WorkText {
         case .unmerged:
             return "\(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
         case .stash:
-            return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.ago(piece.date, now: now))"
+            return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.files(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
             let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing else is in the worktree, so it and the branch can go"
             return "Merged into \(repository.base) \(RepositoryText.ago(piece.date, now: now)). \(rest)"
@@ -286,7 +289,7 @@ enum WorkText {
         case .unpushed: return "\(RepositoryText.commits(piece.amount)) not on the server"
         case .detached: return "\(RepositoryText.commits(piece.amount)) on no branch"
         case .unmerged: return "\(RepositoryText.commits(piece.amount)) not merged into \(repository.base)"
-        case .stash: return piece.stash?.text.map { "stash \"\($0)\"" } ?? "unnamed stash"
+        case .stash: return (piece.stash?.text.map { "stash \"\($0)\"" } ?? "unnamed stash") + " with \(RepositoryText.files(piece.amount))"
         case .leftover: return "merged into \(repository.base)"
         }
     }
@@ -319,7 +322,7 @@ enum WorkText {
                 lines.append("- \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have, the latest from \(RepositoryText.ago(piece.date, now: now)).")
             case .stash:
                 if let stash = piece.stash {
-                    lines.append("- " + (stash.text.map { "The stash \"\($0)\"" } ?? "An unnamed stash") + " from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash); `git stash show -p --include-untracked \(stash.hash)` shows it.")
+                    lines.append("- " + (stash.text.map { "The stash \"\($0)\"" } ?? "An unnamed stash") + " with \(RepositoryText.files(piece.amount)), from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash); `git stash show -p --include-untracked \(stash.hash)` shows it.")
                 }
             case .leftover:
                 lines.append("- The branch is already merged into \(repository.base)" + (place.worktree == nil ? "." : ", and the worktree holds nothing else."))
