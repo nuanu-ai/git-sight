@@ -70,8 +70,9 @@ public struct WorkPlace: Equatable {
     public let branchName: String?
     /// In this order: uncommitted, detached, unpushed, unmerged, stashes newest first, leftover.
     public let pieces: [WorkPiece]
-    /// The branch's unmerged or merged work while the owner keeps the branch on purpose; it is not among `pieces`.
-    public var kept: WorkPiece? { nil }
+    /// The branch's unmerged or merged work while the owner keeps the branch on purpose. It is not among `pieces`,
+    /// so it weighs nothing and has no verdict.
+    public let kept: WorkPiece?
 
     public func weight(now: Date = Date()) -> Double {
         pieces.reduce(0) { $0 + $1.weight(now: now) }
@@ -92,7 +93,7 @@ public struct WorkPlace: Equatable {
 
 extension RepositorySnapshot {
     /// Every worktree first (the main worktree first, then linked ones in snapshot order), each with its branch's work;
-    /// then branches not checked out anywhere that hold any piece, by name; then one place per deleted branch whose
+    /// then branches not checked out anywhere that hold any piece or are kept, by name; then one place per deleted branch whose
     /// stashes remain (and one for stashes made on no branch), by name.
     public var places: [WorkPlace] {
         let now = Date()
@@ -121,6 +122,12 @@ extension RepositorySnapshot {
             return pieces
         }
 
+        func place(worktree: WorktreeSnapshot?, branch: BranchSnapshot?, named name: String?, counting counted: BranchSnapshot?, stashes: [StashSnapshot]) -> WorkPlace {
+            let all = pieces(worktree: worktree, branch: counted, stashes: stashes)
+            let kept = counted.map { keptBranches.contains($0.name) } ?? false ? all.first { $0.kind == .unmerged || $0.kind == .leftover } : nil
+            return WorkPlace(worktree: worktree, branch: branch, branchName: name, pieces: all.filter { $0 != kept }, kept: kept)
+        }
+
         // `git stash list` lists the newest first.
         let stashesByBranch = Dictionary(grouping: stashes, by: \.branch)
         var placed: Set<String?> = []
@@ -130,22 +137,22 @@ extension RepositorySnapshot {
             let branch = branches.first { $0.name == name }
             // Two worktrees hold one branch only when forced to; its commits and stashes are counted under the first.
             let first = name.map { placed.insert($0).inserted } ?? false
-            let work = pieces(worktree: worktree, branch: first ? branch : nil, stashes: first ? stashesByBranch[name] ?? [] : [])
-            places.append(WorkPlace(worktree: worktree, branch: branch, branchName: name, pieces: work))
+            places.append(place(worktree: worktree, branch: branch, named: name, counting: first ? branch : nil, stashes: first ? stashesByBranch[name] ?? [] : []))
         }
         for branch in branches.sorted(by: { $0.name < $1.name }) where !placed.contains(branch.name) {
             placed.insert(branch.name)
-            let work = pieces(worktree: nil, branch: branch, stashes: stashesByBranch[branch.name] ?? [])
-            if !work.isEmpty {
-                places.append(WorkPlace(worktree: nil, branch: branch, branchName: branch.name, pieces: work))
+            let place = place(worktree: nil, branch: branch, named: branch.name, counting: branch, stashes: stashesByBranch[branch.name] ?? [])
+            // A kept branch stays listed, so the owner can find it and stop keeping it.
+            if !place.pieces.isEmpty || place.kept != nil {
+                places.append(place)
             }
         }
         let deleted = stashesByBranch.keys.compactMap { $0 }.filter { !placed.contains($0) }.sorted()
         for name in deleted {
-            places.append(WorkPlace(worktree: nil, branch: nil, branchName: name, pieces: pieces(worktree: nil, branch: nil, stashes: stashesByBranch[name] ?? [])))
+            places.append(place(worktree: nil, branch: nil, named: name, counting: nil, stashes: stashesByBranch[name] ?? []))
         }
         if let stashes = stashesByBranch[nil] {
-            places.append(WorkPlace(worktree: nil, branch: nil, branchName: nil, pieces: pieces(worktree: nil, branch: nil, stashes: stashes)))
+            places.append(place(worktree: nil, branch: nil, named: nil, counting: nil, stashes: stashes))
         }
         return places
     }
@@ -175,6 +182,13 @@ public struct KeptBranch: Hashable, Codable {
 }
 
 extension RepositorySnapshot {
-    /// The repository with these marks applied.
-    public func keeping(_ marks: Set<KeptBranch>) -> RepositorySnapshot { self }
+    /// The repository with these marks applied, and only these: the branches they keep are this repository's.
+    public func keeping(_ marks: Set<KeptBranch>) -> RepositorySnapshot {
+        var snapshot = self
+        snapshot.keptBranches = Set(marks.filter { $0.repository == path.path }.map(\.branch))
+        (snapshot.severity, snapshot.oldestUnsavedWork) = RepositoryScore.evaluate(
+            hasRemote: hasRemote, hasBase: baseBranch != nil, worktrees: worktrees, branches: branches, stashes: stashes, kept: snapshot.keptBranches
+        )
+        return snapshot
+    }
 }

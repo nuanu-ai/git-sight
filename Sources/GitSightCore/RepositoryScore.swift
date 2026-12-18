@@ -17,6 +17,7 @@ enum RepositoryScore {
         worktrees: [WorktreeSnapshot],
         branches: [BranchSnapshot],
         stashes: [StashSnapshot],
+        kept: Set<String> = [],
         now: Date = Date()
     ) -> (severity: Severity, oldestUnsavedWork: Date?) {
         var work: [(date: Date, kind: UnsavedWork)] = []
@@ -39,7 +40,7 @@ enum RepositoryScore {
         }
         // A repository without a server gets its one notice instead.
         if hasRemote, hasBase {
-            for (branch, kind) in mergeWork(branches: branches, worktrees: worktrees) {
+            for (branch, kind) in mergeWork(branches: branches, worktrees: worktrees) where !kept.contains(branch.name) {
                 work.append((branch.lastCommitDate ?? now, kind))
             }
         }

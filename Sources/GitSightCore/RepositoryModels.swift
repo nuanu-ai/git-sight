@@ -260,8 +260,10 @@ public struct RepositorySnapshot: Equatable {
     /// The base's full ref, e.g. "refs/remotes/origin/staging", or "refs/heads/main" without a server.
     public let baseRef: String?
     /// Date of the oldest work that exists only on this machine.
-    public let oldestUnsavedWork: Date?
-    public let severity: Severity
+    public internal(set) var oldestUnsavedWork: Date?
+    public internal(set) var severity: Severity
+    /// Branches the owner keeps on purpose, as `keeping` found them: their unmerged or merged work counts for nothing.
+    public internal(set) var keptBranches: Set<String> = []
 
     public init(
         dirtyFileCount: Int,
