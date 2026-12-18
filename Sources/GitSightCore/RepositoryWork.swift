@@ -179,13 +179,19 @@ public struct KeptBranch: Hashable, Codable {
         self.branch = branch
         self.tip = tip
     }
+
+    /// Whether the repository read as `snapshot` has the branch at the marked commit. A mark applies only then:
+    /// a new commit, a reset or a deletion ends it.
+    public func holds(in snapshot: RepositorySnapshot) -> Bool {
+        repository == snapshot.path.path && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
+    }
 }
 
 extension RepositorySnapshot {
-    /// The repository with these marks applied, and only these: the branches they keep are this repository's.
+    /// The repository with these marks applied, and only these: the ones that hold in it.
     public func keeping(_ marks: Set<KeptBranch>) -> RepositorySnapshot {
         var snapshot = self
-        snapshot.keptBranches = Set(marks.filter { $0.repository == path.path }.map(\.branch))
+        snapshot.keptBranches = Set(marks.filter { $0.holds(in: self) }.map(\.branch))
         (snapshot.severity, snapshot.oldestUnsavedWork) = RepositoryScore.evaluate(
             hasRemote: hasRemote, hasBase: baseBranch != nil, worktrees: worktrees, branches: branches, stashes: stashes, kept: snapshot.keptBranches
         )

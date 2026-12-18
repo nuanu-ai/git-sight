@@ -71,6 +71,8 @@ public struct BranchSnapshot: Equatable {
     public let unmergedCommits: Int
     /// No history in common with the base, like a gh-pages branch: neither merged nor unfinished.
     public let isUnrelated: Bool
+    /// The full hash of the commit the branch is at.
+    public let tip: String?
 
     public init(
         name: String,
@@ -83,7 +85,8 @@ public struct BranchSnapshot: Equatable {
         upstreamGone: Bool = false,
         isBase: Bool = false,
         unmergedCommits: Int = 0,
-        isUnrelated: Bool = false
+        isUnrelated: Bool = false,
+        tip: String? = nil
     ) {
         self.name = name
         self.upstream = upstream
@@ -96,6 +99,7 @@ public struct BranchSnapshot: Equatable {
         self.isBase = isBase
         self.unmergedCommits = unmergedCommits
         self.isUnrelated = isUnrelated
+        self.tip = tip
     }
 }
 

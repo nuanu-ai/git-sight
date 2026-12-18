@@ -641,7 +641,8 @@ public struct RepositoryInspector {
                 upstreamGone: fields[6] == "[gone]",
                 isBase: branch.isBase,
                 unmergedCommits: merges[fields[0]] == .squashed ? 0 : branch.unmerged,
-                isUnrelated: merges[fields[0]] == .unrelated
+                isUnrelated: merges[fields[0]] == .unrelated,
+                tip: fields[1]
             )
         }, base)
     }
