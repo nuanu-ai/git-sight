@@ -65,17 +65,18 @@ enum RepositoryScore {
 }
 
 extension RepositorySnapshot {
-    /// Branches the server has and the base never got: unfinished work that goes stale.
+    /// Branches the server has and the base never got: unfinished work that goes stale. Kept branches are left out.
     public var unfinishedBranches: [BranchSnapshot] {
         guard hasRemote, baseBranch != nil else { return [] }
-        return RepositoryScore.mergeWork(branches: branches, worktrees: worktrees).filter { $0.kind == .unmerged }.map(\.branch)
+        return RepositoryScore.mergeWork(branches: branches, worktrees: worktrees)
+            .filter { $0.kind == .unmerged && !keptBranches.contains($0.branch.name) }.map(\.branch)
     }
 
-    /// Merged branches still here past the usual cleanup lag.
+    /// Merged branches still here past the usual cleanup lag. Kept branches are left out.
     public var leftoverBranches: [BranchSnapshot] {
         guard hasRemote, baseBranch != nil else { return [] }
         return RepositoryScore.mergeWork(branches: branches, worktrees: worktrees)
-            .filter { $0.kind == .leftover && Severity(of: .leftover, lastChanged: $0.branch.lastCommitDate ?? Date()) > .clean }
+            .filter { $0.kind == .leftover && !keptBranches.contains($0.branch.name) && Severity(of: .leftover, lastChanged: $0.branch.lastCommitDate ?? Date()) > .clean }
             .map(\.branch)
     }
 }

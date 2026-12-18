@@ -156,7 +156,7 @@ private struct PlaceList: View {
         let kinds = Set(place.pieces.map(\.kind))
         if !kinds.isDisjoint(with: [.unpushed, .detached, .uncommitted]) { return .local }
         if kinds.contains(.unmerged) { return .unmerged }
-        return place.kept == nil ? .leftover : .kept
+        return place.isKept ? .kept : .leftover
     }
 
     private func isFolded(_ group: Group) -> Bool {
@@ -441,7 +441,7 @@ private struct PlaceRow: View {
                 Text(branch)
                     .truncationMode(.middle)
                     .layoutPriority(1)
-                if place.kept != nil {
+                if place.isKept {
                     Image(systemName: "bookmark.fill")
                         .imageScale(.small)
                         .selectableTint(.secondary)
@@ -595,7 +595,7 @@ private struct KeepButton: View {
     var compact = false
 
     var body: some View {
-        let kept = place.kept != nil
+        let kept = place.isKept
         Button {
             model.toggleKeep(place, in: repository)
         } label: {
@@ -758,7 +758,7 @@ private struct SelectionHeader: View {
                 titleRow(compact: true, folder: true)
                 titleRow(compact: true, folder: false)
             }
-            if place.pieces.isEmpty && place.kept == nil {
+            if place.pieces.isEmpty && !place.isKept {
                 Text(WorkText.clean(place))
                     .foregroundStyle(.secondary)
             } else {
@@ -766,12 +766,12 @@ private struct SelectionHeader: View {
                     ForEach(Array(place.pieces.enumerated()), id: \.offset) { _, piece in
                         FactButton(model: model, repository: repository, place: place, piece: piece)
                     }
-                    if let kept = place.kept {
+                    if place.isKept {
                         HStack(spacing: 8) {
                             Image(systemName: "bookmark.fill")
                                 .imageScale(.small)
                                 .frame(width: 16)
-                            Text(WorkText.kept(kept, repository: repository))
+                            Text(WorkText.kept(place, repository: repository))
                         }
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)

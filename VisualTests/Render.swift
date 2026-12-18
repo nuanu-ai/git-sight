@@ -30,7 +30,7 @@ enum VisualRenderer {
         for flag in flags where flag.hasPrefix("keep:") {
             let parts = flag.split(separator: ":", maxSplits: 2).map(String.init)
             if parts.count == 3, let repository = model.repositories.first(where: { $0.name == parts[1] }),
-               let place = repository.places.first(where: { $0.branchName == parts[2] && $0.canKeep && $0.kept == nil }) {
+               let place = repository.places.first(where: { $0.branchName == parts[2] && $0.canKeep && !$0.isKept }) {
                 model.toggleKeep(place, in: repository)
             }
         }

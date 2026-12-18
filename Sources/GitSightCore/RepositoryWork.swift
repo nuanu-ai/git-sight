@@ -70,10 +70,11 @@ public struct WorkPlace: Equatable {
     public let branchName: String?
     /// In this order: uncommitted, detached, unpushed, unmerged, stashes newest first, leftover.
     public let pieces: [WorkPiece]
+    /// The owner keeps this place's branch on purpose, whether or not the mark sets any of its work aside.
+    public let isKept: Bool
     /// The branch's unmerged or merged work while the owner keeps the branch on purpose. It is not among `pieces`,
     /// so it weighs nothing and has no verdict.
     public let kept: WorkPiece?
-    public var isKept: Bool { false }
 
     public func weight(now: Date = Date()) -> Double {
         pieces.reduce(0) { $0 + $1.weight(now: now) }
@@ -125,8 +126,9 @@ extension RepositorySnapshot {
 
         func place(worktree: WorktreeSnapshot?, branch: BranchSnapshot?, named name: String?, counting counted: BranchSnapshot?, stashes: [StashSnapshot]) -> WorkPlace {
             let all = pieces(worktree: worktree, branch: counted, stashes: stashes)
-            let kept = counted.map { keptBranches.contains($0.name) } ?? false ? all.first { $0.kind == .unmerged || $0.kind == .leftover } : nil
-            return WorkPlace(worktree: worktree, branch: branch, branchName: name, pieces: all.filter { $0 != kept }, kept: kept)
+            let isKept = branch.map { keptBranches.contains($0.name) } ?? false
+            let kept = isKept ? all.first { $0.kind == .unmerged || $0.kind == .leftover } : nil
+            return WorkPlace(worktree: worktree, branch: branch, branchName: name, pieces: all.filter { $0 != kept }, isKept: isKept, kept: kept)
         }
 
         // `git stash list` lists the newest first.
@@ -144,7 +146,7 @@ extension RepositorySnapshot {
             placed.insert(branch.name)
             let place = place(worktree: nil, branch: branch, named: branch.name, counting: branch, stashes: stashesByBranch[branch.name] ?? [])
             // A kept branch stays listed, so the owner can find it and stop keeping it.
-            if !place.pieces.isEmpty || place.kept != nil {
+            if !place.pieces.isEmpty || place.isKept {
                 places.append(place)
             }
         }
@@ -197,10 +199,12 @@ public struct KeptBranch: Hashable, Codable {
 }
 
 extension RepositorySnapshot {
-    /// The repository with these marks applied, and only these: the ones that hold in it.
+    /// The repository with these marks applied, and only these: the ones that hold in it, on branches with no
+    /// commits only on this Mac. Those commits count whatever the owner decided about the branch.
     public func keeping(_ marks: Set<KeptBranch>) -> RepositorySnapshot {
         var snapshot = self
-        snapshot.keptBranches = Set(marks.filter { $0.holds(in: self) }.map(\.branch))
+        let held = marks.filter { $0.holds(in: self) }.map(\.branch)
+        snapshot.keptBranches = Set(held.filter { name in branches.contains { $0.name == name && $0.unpushedCommits == 0 } })
         (snapshot.severity, snapshot.oldestUnsavedWork) = RepositoryScore.evaluate(
             hasRemote: hasRemote, hasBase: baseBranch != nil, worktrees: worktrees, branches: branches, stashes: stashes, kept: snapshot.keptBranches
         )

@@ -321,7 +321,7 @@ final class WorkspaceModel {
     /// Keeps the place's branch on purpose at the commit it is at, or stops keeping it. Only the app remembers.
     func toggleKeep(_ place: WorkPlace, in repository: RepositorySnapshot) {
         guard let branch = place.branch, let tip = branch.tip else { return }
-        let keep = place.kept == nil
+        let keep = !place.isKept
         marks = marks.filter { !$0.belongs(to: repository.path) || $0.branch != branch.name }
         if keep { marks.insert(KeptBranch(repository: repository.path, branch: branch.name, tip: tip)) }
         storeMarks()
