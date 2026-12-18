@@ -8,7 +8,6 @@ enum WorkPlaceIntegrationTests {
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let repositoryURL = fixture.repository
         let mainHead = try git(repositoryURL, ["rev-parse", "HEAD"])
-        let mainShort = try git(repositoryURL, ["rev-parse", "--short", "HEAD"])
         try expectEqual(try RepositoryInspector().inspect(repositoryAt: repositoryURL).worktrees.map(\.head), [mainHead], "the only worktree is at main's commit")
 
         try runGit(in: repositoryURL, ["checkout", "-b", "feature/x"])
@@ -16,7 +15,6 @@ enum WorkPlaceIntegrationTests {
         try runGit(in: repositoryURL, ["add", "feature.txt"])
         try runGit(in: repositoryURL, ["commit", "-m", "Add feature.txt"])
         let featureHead = try git(repositoryURL, ["rev-parse", "HEAD"])
-        let featureShort = try git(repositoryURL, ["rev-parse", "--short", "HEAD"])
         try write("tracked.txt", "first try\n", in: repositoryURL)
         try runGit(in: repositoryURL, ["stash", "push"])
         try write("tracked.txt", "second try\n", in: repositoryURL)
@@ -39,9 +37,9 @@ enum WorkPlaceIntegrationTests {
         try expectEqual(snapshot.worktrees.map(\.head), [mainHead, linkedHead], "each worktree is at its own commit")
         try expectEqual(snapshot.stashes.map(\.branch), [nil, "feature/x", "feature/x"], "a stash names the branch it was made on, none on a detached HEAD")
         try expectEqual(
-            snapshot.stashes.map(\.text),
-            ["\(mainShort) Initial", "try: again", "\(featureShort) Add feature.txt"],
-            "a stash reads as its message, without the branch git writes before it"
+            snapshot.stashes.map { $0.text as String? },
+            [nil, "try: again", nil],
+            "a named stash reads as its message without the branch git writes before it; a plain `git stash` has no name, only its base commit"
         )
         try expectEqual(snapshot.stashes.map(\.base), [mainHead, featureHead, featureHead], "a stash knows the commit it was made on")
 
