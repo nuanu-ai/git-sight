@@ -160,6 +160,29 @@ enum WorkPlaceIntegrationTests {
         )
     }
 
+    /// A repository may ask git to print commit messages in another encoding. The app reads them as written anyway.
+    static func testMessagesAreReadAsWrittenWhateverTheEncoding() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        try write("tracked.txt", "changed\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["commit", "-am", "Café, première étape"])
+        try write("tracked.txt", "aside\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "brouillon d'été"])
+
+        let inspector = RepositoryInspector()
+        for encoding in ["latin1", "UTF-16LE"] {
+            try runGit(in: repositoryURL, ["config", "i18n.logOutputEncoding", encoding])
+            let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+            try expectEqual(snapshot.stashes.map(\.text), ["brouillon d'été"], "with \(encoding) output the stash keeps its message")
+            try expectEqual(snapshot.places.flatMap(\.pieces).map { "\($0.kind) \($0.amount)" }, ["unpushed 1", "stash 1"], "and the work is read as it is")
+            try expectEqual(
+                try inspector.repositoryHistory(in: repositoryURL).first?.subject, "Café, première étape",
+                "and the commit's subject reads as written"
+            )
+        }
+    }
+
     /// The weight of a repository says how much is at risk: more files, more age and work only here weigh more.
     /// The lead is the worst piece, which says how bad the repository is.
     static func testWeightAndLeadSayHowBadItIs() throws {
