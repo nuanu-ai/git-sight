@@ -920,13 +920,14 @@ public struct RepositoryInspector {
             // The first parent is the commit the stash was made on.
             return (fields: fields, date: date, parents: fields[4].split(separator: " ").map(String.init), paths: record.paths)
         }
-        // The untracked files a `git stash -u` saved are a commit of their own, its third parent; one read covers them all.
+        // The untracked files a `git stash -u` saved are a commit of their own, its third parent. One read covers
+        // a thousand of them, so the arguments stay far below the system's limit however many stashes there are.
         let untrackedCommits = listed.compactMap { $0.parents.count > 2 ? $0.parents[2] : nil }
         var untracked: [String: Int] = [:]
-        if !untrackedCommits.isEmpty {
+        for start in stride(from: 0, to: untrackedCommits.count, by: 1000) {
             let output = try git.output(in: repositoryURL, [
                 "log", "--no-walk=unsorted", "--root", "--no-renames", "--name-only", "-z", "--pretty=format:%H%x00"
-            ] + untrackedCommits + ["--"])
+            ] + untrackedCommits[start..<min(start + 1000, untrackedCommits.count)] + ["--"])
             for record in try Self.nameOnlyRecords(output, fields: 1) {
                 untracked[record.fields[0]] = record.paths
             }
