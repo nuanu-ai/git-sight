@@ -13,9 +13,10 @@ struct GitRunner {
     func run(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> GitResult {
         let executable = Self.executable
         // A signed commit would make git log run gpg.program, which the repository's config may point anywhere.
+        // Output is read as UTF-8, so git prints messages in it whatever i18n.logOutputEncoding the repository sets.
         let command = [
             executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-            "-c", "log.showSignature=false", "-C", repositoryURL.path
+            "-c", "log.showSignature=false", "-c", "i18n.logOutputEncoding=UTF-8", "-C", repositoryURL.path
         ] + arguments
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         // A partial clone would fetch missing objects from the server and write them in; reading fails instead.
