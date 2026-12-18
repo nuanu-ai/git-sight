@@ -48,6 +48,14 @@ enum WorkPlaceIntegrationTests {
         try expectEqual(featureCommit?.subject, "Add feature.txt", "the graph still has the commit a stash of a deleted branch sits on")
         try expectEqual(featureCommit?.isUnpushed, true, "and that commit exists only on this machine")
         try expectEqual(history.contains { commit in snapshot.stashes.contains { $0.hash == commit.fullHash } }, false, "stashes are not commits of the graph")
+
+        let again = snapshot.stashes[1].hash
+        try runGit(in: repositoryURL, ["stash", "store", "-m", "again", again])
+        try expectEqual(
+            try inspector.inspect(repositoryAt: repositoryURL).stashes.map(\.hash),
+            [again] + snapshot.stashes.map(\.hash).filter { $0 != again },
+            "a stash stored again is listed once, where it was stored last"
+        )
     }
 
     /// Work is listed where it sits: under the worktree whose branch holds it, under a branch not checked out,
