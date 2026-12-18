@@ -119,8 +119,15 @@ final class WorkspaceModel {
         repositories.first { $0.path == selectedPath }
     }
 
+    /// The place the list, the header and "Copy task" describe: the one that holds the selected stash, wherever
+    /// a rescan moved it, else the selected worktree or branch.
     var selectedPlace: WorkPlace? {
-        selectedRepository?.places.first { $0.id == selectedPlaceID }
+        selectedRepository.flatMap { repository in Self.owner(of: selectedRow, in: repository) ?? repository.places.first { $0.id == selectedPlaceID } }
+    }
+
+    private static func owner(of row: GraphRowID?, in repository: RepositorySnapshot) -> WorkPlace? {
+        guard case .stash(let hash) = row else { return nil }
+        return repository.places.first { $0.pieces.contains { $0.stash?.hash == hash } }
     }
 
     /// The row selected in the repository's list: a stash's own, when the selection opened one, else the place's.
@@ -244,18 +251,22 @@ final class WorkspaceModel {
             return
         }
         guard changed?.contains(path) ?? true else { return }
-        if case .stash(let hash) = selectedRow, !repository.stashes.contains(where: { $0.hash == hash }) {
+        if case .stash = selectedRow, Self.owner(of: selectedRow, in: repository) == nil {
             // The stash went; its place stays selected.
             selectedRow = nil
         }
         if let place = selectedPlace {
+            // A stash follows to the place that holds it now; a place with only stashes left shows as one of them.
+            selectedPlaceID = place.id
+            if place.isOnlyStashes, Self.owner(of: selectedRow, in: repository) == nil { selectedRow = Self.listRow(of: place) }
             // A detached HEAD moves on and a stash goes; the line follows them.
             selectedLine = line(of: place, row: selectedRow)
         } else {
-            selectedPlaceID = Self.defaultPlace(in: repository)?.id
+            let place = Self.defaultPlace(in: repository)
+            selectedPlaceID = place?.id
             // The graph followed the place that is gone.
             selectedLine = nil
-            selectedRow = nil
+            selectedRow = place.flatMap(Self.listRow)
         }
         let line = targetLine
         // Edits alone leave the graph as it was; rereading it on every save would keep it loading
@@ -359,6 +370,11 @@ final class WorkspaceModel {
         let now = Date()
         return repository.places.max { $0.weight(now: now) < $1.weight(now: now) }.flatMap { $0.pieces.isEmpty ? nil : $0 }
             ?? repository.places.first
+    }
+
+    /// The row a place with nothing but stashes has in the list: its first stash. Other places have their own.
+    private static func listRow(of place: WorkPlace) -> GraphRowID? {
+        place.isOnlyStashes ? place.pieces.first?.stash.map { .stash($0.hash) } : nil
     }
 
     /// Selects a place and opens one of its rows: the piece's, or its uncommitted files, or its first stash

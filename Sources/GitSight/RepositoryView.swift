@@ -99,8 +99,13 @@ private struct PlaceList: View {
                 }
                 .padding(.bottom, 8)
             }
-            .onChange(of: model.selectedListID) { _, id in
+            .onChange(of: model.selectedListID, initial: true) { _, id in
                 guard let id else { return }
+                // A selected merged branch is never hidden in the collapsed group.
+                if !showsLeftovers, let place = model.selectedPlace, sections.branches.contains(where: { $0.id == place.id }),
+                   group(of: place) == .leftover, id == place.id {
+                    showsLeftovers = true
+                }
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id) }
             }
         }
