@@ -2,7 +2,7 @@ import Foundation
 import GitSightCore
 
 /// The owner keeps some branches on purpose, as a record of an attempt. git cannot tell those from dropped ones,
-/// so the app remembers a mark per branch: while the branch stays at the marked commit, its unmerged or merged
+/// so the app remembers a mark per branch: while the branch points at the marked commit, its unmerged or merged
 /// work is kept and counts for nothing. Nothing else on the branch is hidden.
 enum KeptBranchIntegrationTests {
     /// Kept work weighs nothing, leads nothing and leaves the repository clean, while the kept branch stays listed
@@ -161,26 +161,40 @@ enum KeptBranchIntegrationTests {
         try expectEqual(try places().last, "spike: unpushed 1", "and its commits count")
     }
 
-    /// A mark holds while the branch is at the commit it was marked at. A new commit, or a branch of the same name
-    /// at another commit, is judged as before.
-    static func testMarkLapsesWhenTheBranchMoves() throws {
+    /// A mark holds while the branch points at the commit it was marked at: deleted and made again there, or moved
+    /// and reset back, it is the commit the owner decided about. A read that shows the branch at another commit ends
+    /// the mark; a read without the branch does not.
+    static func testMarkHoldsWhileTheBranchIsAtItsCommit() throws {
         let fixture = try makeRepository()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
         let repositoryURL = fixture.repository
         try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
         try commit("attempt-a.txt", days: 20, in: repositoryURL)
         try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
-        let marks: Set<KeptBranch> = [KeptBranch(repository: repositoryURL, branch: "attempt", tip: try tip(of: "attempt", in: repositoryURL))]
+        let marked = try tip(of: "attempt", in: repositoryURL)
+        let mark = KeptBranch(repository: repositoryURL, branch: "attempt", tip: marked)
         let inspector = RepositoryInspector()
         func attempt() throws -> String {
-            let place = try inspector.inspect(repositoryAt: repositoryURL).keeping(marks).places.first { $0.branchName == "attempt" }
-            return (place?.pieces.map { "\($0.kind) \($0.amount)" } ?? []).joined(separator: ", ") + (place?.kept.map { "kept \($0.kind) \($0.amount)" } ?? "")
+            let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+            let place = snapshot.keeping([mark]).places.first { $0.branchName == "attempt" }
+            let parts = (place?.pieces.map { "\($0.kind) \($0.amount)" } ?? []) + (place?.kept.map { ["kept \($0.kind) \($0.amount)"] } ?? [])
+            return (parts + (mark.lapses(in: snapshot) ? ["lapsed"] : [])).joined(separator: ", ")
         }
         try expectEqual(try attempt(), "kept unmerged 1", "the branch at the marked commit is kept")
 
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["branch", "-D", "attempt"])
+        try expectEqual(try attempt(), "", "a read without the branch keeps nothing and does not end the mark")
+        try runGit(in: repositoryURL, ["branch", "attempt", marked])
+        try expectEqual(try attempt(), "kept unmerged 1", "made again at the marked commit, the branch is kept")
+
+        try runGit(in: repositoryURL, ["checkout", "attempt"])
         try commit("attempt-b.txt", days: 0, in: repositoryURL)
         try runGit(in: repositoryURL, ["push", "origin", "attempt"])
-        try expectEqual(try attempt(), "unmerged 2", "a new commit ends the mark")
+        try expectEqual(try attempt(), "unmerged 2, lapsed", "a new commit ends the mark")
+        try runGit(in: repositoryURL, ["reset", "--hard", marked])
+        try runGit(in: repositoryURL, ["push", "--force", "origin", "attempt"])
+        try expectEqual(try attempt(), "kept unmerged 1", "reset back to the marked commit, the branch is kept again")
 
         try runGit(in: repositoryURL, ["checkout", "main"])
         try runGit(in: repositoryURL, ["branch", "-D", "attempt"])
@@ -188,7 +202,7 @@ enum KeptBranchIntegrationTests {
         try commit("again.txt", days: 0, in: repositoryURL)
         try runGit(in: repositoryURL, ["push", "--force", "origin", "attempt"])
         try runGit(in: repositoryURL, ["checkout", "main"])
-        try expectEqual(try attempt(), "unmerged 1", "a branch of the same name at another commit is not the one kept")
+        try expectEqual(try attempt(), "unmerged 1, lapsed", "a branch of the same name at another commit is not the one kept")
     }
 
     /// A repository reached through a symbolic link is the same repository: a mark made through one path holds through the other.

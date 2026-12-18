@@ -192,6 +192,8 @@ public struct KeptBranch: Hashable, Codable {
         belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
     }
 
+    public func lapses(in snapshot: RepositorySnapshot) -> Bool { !holds(in: snapshot) }
+
     /// Whether the mark is on the repository at `url`, whichever path, through links or not, reaches it.
     public func belongs(to url: URL) -> Bool {
         repository == url.resolvingSymlinksInPath().path
