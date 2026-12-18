@@ -186,13 +186,18 @@ public struct KeptBranch: Hashable, Codable {
         self.tip = tip
     }
 
-    /// Whether the repository read as `snapshot` has the branch at the marked commit. A mark applies only then:
-    /// a new commit, a reset or a deletion ends it.
+    /// Whether the repository read as `snapshot` has the branch at the marked commit. A mark applies only then.
+    /// A branch deleted and made again at that commit, or moved and reset back, is the commit the owner decided about.
     public func holds(in snapshot: RepositorySnapshot) -> Bool {
         belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
     }
 
-    public func lapses(in snapshot: RepositorySnapshot) -> Bool { !holds(in: snapshot) }
+    /// Whether the read shows the branch at another commit, so the owner's decision is about a commit the branch
+    /// no longer points at and the mark can go. A read without the branch says nothing: git skips a ref it cannot
+    /// read, and a deleted branch may be made again at the marked commit.
+    public func lapses(in snapshot: RepositorySnapshot) -> Bool {
+        belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip != tip }
+    }
 
     /// Whether the mark is on the repository at `url`, whichever path, through links or not, reaches it.
     public func belongs(to url: URL) -> Bool {

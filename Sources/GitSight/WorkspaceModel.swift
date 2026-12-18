@@ -305,10 +305,10 @@ final class WorkspaceModel {
             || old.worktrees.map { $0.dirtyFileCount > 0 } != new.worktrees.map { $0.dirtyFileCount > 0 }
     }
 
-    /// Drops the marks that can never hold again: their repository was just read, and the branch moved or went.
-    /// A repository that could not be read, or was not looked at, keeps its marks.
+    /// Drops the marks whose repository was just read with the branch at another commit. A repository that could
+    /// not be read, or was not looked at, and a branch the read did not show, keep their marks.
     private func prune(_ read: [RepositorySnapshot]) {
-        let lapsed = marks.filter { mark in read.contains { mark.belongs(to: $0.path) && !mark.holds(in: $0) } }
+        let lapsed = marks.filter { mark in read.contains(where: mark.lapses) }
         guard !lapsed.isEmpty else { return }
         marks.subtract(lapsed)
         storeMarks()

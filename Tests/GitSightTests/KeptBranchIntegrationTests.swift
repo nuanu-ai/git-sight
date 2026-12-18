@@ -203,6 +203,8 @@ enum KeptBranchIntegrationTests {
         try runGit(in: repositoryURL, ["push", "--force", "origin", "attempt"])
         try runGit(in: repositoryURL, ["checkout", "main"])
         try expectEqual(try attempt(), "unmerged 1, lapsed", "a branch of the same name at another commit is not the one kept")
+        let elsewhere = KeptBranch(repository: fixture.root.appendingPathComponent("other"), branch: "attempt", tip: marked)
+        try expectEqual(elsewhere.lapses(in: try inspector.inspect(repositoryAt: repositoryURL)), false, "a mark on another repository's branch of that name does not end here")
     }
 
     /// A repository reached through a symbolic link is the same repository: a mark made through one path holds through the other.
