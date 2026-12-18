@@ -910,36 +910,46 @@ public struct RepositoryInspector {
         // Each stash comes with the tracked files it holds against the commit it was made on, as `git stash show` lists them.
         let output = try git.output(in: repositoryURL, [
             "stash", "list", "--diff-merges=first-parent", "--no-renames", "--name-only", "-z",
-            "--pretty=format:%x1E%gd%x1F%H%x1F%gs%x1F%cI%x1F%P%x1F"
+            "--pretty=format:%gd%x00%H%x00%gs%x00%cI%x00%P%x00"
         ])
-        let listed = try Self.records(output).map { record in
-            let fields = record.split(separator: "\u{1F}", maxSplits: 5, omittingEmptySubsequences: false).map(String.init)
-            guard fields.count == 6, let date = Self.date(from: fields[3]) else { throw Self.parseError(record) }
+        let listed = try Self.nameOnlyRecords(output, fields: 5).map { record in
+            let fields = record.fields
+            guard let date = Self.date(from: fields[3]) else { throw Self.parseError(fields.joined(separator: " ")) }
             // The first parent is the commit the stash was made on.
-            return (fields: fields, date: date, parents: fields[4].split(separator: " ").map(String.init))
+            return (fields: fields, date: date, parents: fields[4].split(separator: " ").map(String.init), paths: record.paths)
         }
         // The untracked files a `git stash -u` saved are a commit of their own, its third parent; one read covers them all.
         let untrackedCommits = listed.compactMap { $0.parents.count > 2 ? $0.parents[2] : nil }
         var untracked: [String: Int] = [:]
         if !untrackedCommits.isEmpty {
             let output = try git.output(in: repositoryURL, [
-                "log", "--no-walk=unsorted", "--root", "--no-renames", "--name-only", "-z", "--format=%x1E%H%x1F"
+                "log", "--no-walk=unsorted", "--root", "--no-renames", "--name-only", "-z", "--pretty=format:%H%x00"
             ] + untrackedCommits + ["--"])
-            for record in Self.records(output) {
-                let fields = record.split(separator: "\u{1F}", maxSplits: 1, omittingEmptySubsequences: false)
-                if fields.count == 2 { untracked[String(fields[0])] = Self.pathCount(fields[1]) }
+            for record in try Self.nameOnlyRecords(output, fields: 1) {
+                untracked[record.fields[0]] = record.paths
             }
         }
         return listed.map { stash in
             let (fields, parents) = (stash.fields, stash.parents)
-            let files = Self.pathCount(fields[5]) + (parents.count > 2 ? untracked[parents[2]] ?? 0 : 0)
+            let files = stash.paths + (parents.count > 2 ? untracked[parents[2]] ?? 0 : 0)
             return StashSnapshot(name: fields[0], hash: fields[1], message: fields[2], date: stash.date, base: parents.first, fileCount: files)
         }
     }
 
-    /// Paths listed by --name-only -z after a commit's header: each ends in a NUL, the first may follow a newline.
-    private static func pathCount(_ paths: some StringProtocol) -> Int {
-        paths.split(separator: "\0").count { $0 != "\n" }
+    /// Reads `--name-only -z --pretty=format:` output whose header is `fields` values, each ending in NUL: then
+    /// each path ends in NUL, and an empty field ends the commit. Split on NUL alone, which no path or message holds.
+    private static func nameOnlyRecords(_ output: String, fields count: Int) throws -> [(fields: [String], paths: Int)] {
+        var tokens = output.split(separator: "\0", omittingEmptySubsequences: false)[...]
+        var records: [(fields: [String], paths: Int)] = []
+        while let first = tokens.first, !(first.isEmpty && tokens.count == 1) {
+            guard tokens.count >= count else { throw parseError(tokens.joined(separator: " ")) }
+            let fields = tokens.prefix(count).map(String.init)
+            tokens = tokens.dropFirst(count)
+            var paths = 0
+            while let token = tokens.popFirst(), !token.isEmpty { paths += 1 }
+            records.append((fields, paths))
+        }
+        return records
     }
 
     private func webURL(from remote: String) -> URL? {
