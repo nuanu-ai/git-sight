@@ -171,14 +171,14 @@ extension RepositorySnapshot {
 
 /// A branch the owner keeps on purpose, as it was when they marked it. The app stores marks; no repository does.
 public struct KeptBranch: Hashable, Codable {
-    /// The repository's path.
+    /// The repository's real path, links resolved.
     public let repository: String
     public let branch: String
     /// The commit the branch was at when marked.
     public let tip: String
 
     public init(repository: URL, branch: String, tip: String) {
-        self.repository = repository.path
+        self.repository = repository.resolvingSymlinksInPath().path
         self.branch = branch
         self.tip = tip
     }
@@ -186,7 +186,12 @@ public struct KeptBranch: Hashable, Codable {
     /// Whether the repository read as `snapshot` has the branch at the marked commit. A mark applies only then:
     /// a new commit, a reset or a deletion ends it.
     public func holds(in snapshot: RepositorySnapshot) -> Bool {
-        repository == snapshot.path.path && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
+        belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
+    }
+
+    /// Whether the mark is on the repository at `url`, whichever path, through links or not, reaches it.
+    public func belongs(to url: URL) -> Bool {
+        repository == url.resolvingSymlinksInPath().path
     }
 }
 

@@ -308,7 +308,7 @@ final class WorkspaceModel {
     /// Drops the marks that can never hold again: their repository was just read, and the branch moved or went.
     /// A repository that could not be read, or was not looked at, keeps its marks.
     private func prune(_ read: [RepositorySnapshot]) {
-        let lapsed = marks.filter { mark in read.contains { $0.path.path == mark.repository && !mark.holds(in: $0) } }
+        let lapsed = marks.filter { mark in read.contains { mark.belongs(to: $0.path) && !mark.holds(in: $0) } }
         guard !lapsed.isEmpty else { return }
         marks.subtract(lapsed)
         storeMarks()
@@ -322,7 +322,7 @@ final class WorkspaceModel {
     func toggleKeep(_ place: WorkPlace, in repository: RepositorySnapshot) {
         guard let branch = place.branch, let tip = branch.tip else { return }
         let keep = place.kept == nil
-        marks = marks.filter { $0.repository != repository.path.path || $0.branch != branch.name }
+        marks = marks.filter { !$0.belongs(to: repository.path) || $0.branch != branch.name }
         if keep { marks.insert(KeptBranch(repository: repository.path, branch: branch.name, tip: tip)) }
         storeMarks()
         // The same places with their work counted again or not; the selection stays on its row.
