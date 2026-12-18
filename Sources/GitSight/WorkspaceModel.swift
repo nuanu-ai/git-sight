@@ -143,6 +143,8 @@ final class WorkspaceModel {
             $0.name.localizedCaseInsensitiveContains(query)
                 || $0.path.path.localizedCaseInsensitiveContains(query)
                 || $0.branches.contains { $0.name.localizedCaseInsensitiveContains(query) }
+                // A stash's branch too, deleted or not, as the repository's own list matches it.
+                || $0.stashes.contains { $0.branch?.localizedCaseInsensitiveContains(query) ?? false }
         }
     }
 
