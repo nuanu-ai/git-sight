@@ -19,7 +19,9 @@ struct GitRunner {
         ] + arguments
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         // A partial clone would fetch missing objects from the server and write them in; reading fails instead.
-        environment.merge(["GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "LC_ALL": "C", "LANG": "C"]) { _, new in new }
+        // GIT_NO_LAZY_FETCH needs git 2.45; an empty GIT_ALLOW_PROTOCOL forbids every transport on any git,
+        // over any protocol.<name>.allow in the repository's config. Nothing here talks to a server.
+        environment.merge(["GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "LC_ALL": "C", "LANG": "C"]) { _, new in new }
         if !config.isEmpty {
             environment["GIT_CONFIG_COUNT"] = String(config.count)
             for (index, entry) in config.enumerated() {
