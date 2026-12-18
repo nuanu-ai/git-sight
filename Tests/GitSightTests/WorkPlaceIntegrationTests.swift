@@ -95,7 +95,7 @@ enum WorkPlaceIntegrationTests {
     }
 
     /// A stash is as big as the files it holds, untracked ones a `git stash -u` saved included:
-    /// the same files its row in the graph lists.
+    /// the same files its row in the graph lists, none for a stash of a staged edit undone in the worktree.
     static func testStashIsAsBigAsItsFiles() throws {
         let fixture = try makeRepository()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -109,13 +109,17 @@ enum WorkPlaceIntegrationTests {
         try runGit(in: repositoryURL, ["stash", "push", "--include-untracked", "-m", "three files"])
         try write("tracked.txt", "changed again\n", in: repositoryURL)
         try runGit(in: repositoryURL, ["stash", "push"])
+        try write("tracked.txt", "staged\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["add", "tracked.txt"])
+        try write("tracked.txt", "initial\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push"])
 
         let inspector = RepositoryInspector()
         let stashes = try inspector.inspect(repositoryAt: repositoryURL).places.flatMap(\.pieces).filter { $0.kind == .stash }
-        try expectEqual(stashes.map(\.amount), [1, 3], "each stash counts the files it holds, the untracked one too")
+        try expectEqual(stashes.map(\.amount), [0, 1, 3], "each stash counts the files it holds, the untracked one too, and none when it holds none")
         try expectEqual(
             try stashes.map { try inspector.stashFiles(in: repositoryURL, stash: $0.stash?.hash ?? "").count },
-            [1, 3],
+            [0, 1, 3],
             "the same files its row in the graph lists"
         )
     }
