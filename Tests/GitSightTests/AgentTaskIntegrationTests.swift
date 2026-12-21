@@ -80,6 +80,33 @@ enum AgentTaskIntegrationTests {
         }
     }
 
+    /// A stash keeps what was staged in a commit of its own, its second parent. One whose files went back to how
+    /// they were holds nothing else, and `git stash show` prints nothing for it. A stash's task always gives the
+    /// command that shows what was staged, and that command shows it.
+    static func testAStashTaskShowsWhatWasStaged() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
+        try "worked on\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "files"])
+        try "staged line\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "readme.txt"])
+        try "readme.txt\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "staged only"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let main = try require(snapshot.places.first { $0.branchName == "main" }, "main is a place")
+        let task = AgentTask.place(main, in: snapshot)
+        try expectEqual(main.pieces.compactMap(\.stash).map(\.fileCount), [0, 1], "the newest stash holds no files, the other one")
+        for stash in main.pieces.compactMap(\.stash) {
+            try expectEqual(task.contains("git show \"\(stash.hash)^2\""), true, "the task shows what stash \(stash.text ?? "") staged")
+        }
+        let staged = try require(main.pieces.compactMap(\.stash).first, "the staged-only stash")
+        try expectEqual(try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["show", "\(staged.hash)^2"]).contains("+staged line"), true,
+                        "and that command shows the staged line")
+        try expectEqual(task.contains("0 files"), false, "a stash of staged changes alone is not called empty")
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {
