@@ -93,17 +93,18 @@ enum AgentTaskIntegrationTests {
 
     /// A stash keeps what was staged in a commit of its own, its second parent. One whose files went back to how
     /// they were holds nothing else, and `git stash show` prints nothing for it. A stash's task always gives the
-    /// command that shows what was staged, and that command shows it.
+    /// command that shows what was staged, and that command shows it. The repository's task names each stash by its
+    /// commit, so two with one message are told apart, and says once how to see what a stash staged.
     static func testAStashTaskShowsWhatWasStaged() throws {
         let rootURL = scratchURL()
         defer { try? FileManager.default.removeItem(at: rootURL) }
         let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
         try "worked on\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
-        try runGit(in: repositoryURL, ["stash", "push", "-m", "files"])
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "draft"])
         try "staged line\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
         try runGit(in: repositoryURL, ["add", "readme.txt"])
         try "readme.txt\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
-        try runGit(in: repositoryURL, ["stash", "push", "-m", "staged only"])
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "draft"])
 
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         let main = try require(snapshot.places.first { $0.branchName == "main" }, "main is a place")
@@ -116,6 +117,18 @@ enum AgentTaskIntegrationTests {
         try expectEqual(try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["show", "\(staged.hash)^2"]).contains("+staged line"), true,
                         "and that command shows the staged line")
         try expectEqual(task.contains("0 files"), false, "a stash of staged changes alone is not called empty")
+
+        let whole = AgentTask.repository(snapshot)
+        for stash in main.pieces.compactMap(\.stash) {
+            try expectEqual(whole.contains(stash.hash), true, "the repository's task names stash \(stash.hash) by its commit")
+        }
+        let shows = code(in: whole).filter { $0.contains("^2") }
+        try expectEqual(shows.count, 1, "the repository's task says once how to see what a stash staged")
+        let command = try require(shows.first, "the command")
+        let shown = try CommitTopologyIntegrationTests.gitOutput(
+            in: repositoryURL, command.replacingOccurrences(of: "<commit>", with: staged.hash).replacingOccurrences(of: "\"", with: "").split(separator: " ").dropFirst().map(String.init)
+        )
+        try expectEqual(shown.contains("+staged line"), true, "and for the staged-only stash, that command shows the staged line")
     }
 
     /// Between copying a task and running its commands, a branch may move or a worktree switch to another branch.
