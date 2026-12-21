@@ -191,20 +191,18 @@ private struct OverviewTotals: View {
                     Color.clear.frame(width: 24, height: 1)
                     // The task leaves out leftovers that hold other work, so the button counts what it lists.
                     let listed = column == .leftovers ? repositories.reduce(0) { $0 + $1.leftovers.count } : 0
-                    if value > 0, listed > 0 {
-                        // Where the column is too narrow for the word, the word goes and the button stays.
+                    if value > 0 {
+                        // Where the column is too narrow for the word, the word goes; the number and the button stay.
                         ViewThatFits(in: .horizontal) {
                             HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 total(value, column)
-                                LeftoversTaskButton(model: model, repositories: repositories, count: listed)
+                                if listed > 0 { LeftoversTaskButton(model: model, repositories: repositories, count: listed) }
                             }
                             HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text(value.formatted()).fontWeight(.semibold)
-                                LeftoversTaskButton(model: model, repositories: repositories, count: listed)
+                                if listed > 0 { LeftoversTaskButton(model: model, repositories: repositories, count: listed) }
                             }
                         }
-                    } else if value > 0 {
-                        total(value, column)
                     }
                 }
                 .padding(.horizontal, 8)
