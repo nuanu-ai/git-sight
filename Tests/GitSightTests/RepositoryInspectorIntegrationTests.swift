@@ -164,7 +164,8 @@ enum RepositoryInspectorIntegrationTests {
             ("keeping a branch hides nothing else", KeptBranchIntegrationTests.testKeepingHidesNothingElse),
             ("kept follows the mark", KeptBranchIntegrationTests.testKeptFollowsTheMark),
             ("a mark holds while the branch is at its commit", KeptBranchIntegrationTests.testMarkHoldsWhileTheBranchIsAtItsCommit),
-            ("a mark follows the repository, not its path", KeptBranchIntegrationTests.testMarkFollowsTheRepositoryNotItsPath)
+            ("a mark follows the repository, not its path", KeptBranchIntegrationTests.testMarkFollowsTheRepositoryNotItsPath),
+            ("names in a task are data", AgentTaskIntegrationTests.testNamesInATaskAreData)
         ] {
             await run(name: name, test, failures: &failures)
         }
