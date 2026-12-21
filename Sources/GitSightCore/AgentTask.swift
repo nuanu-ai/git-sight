@@ -41,6 +41,9 @@ public enum RepositoryText {
     public static func files(_ count: Int) -> String { counted(count, "file", "files") }
     public static func commits(_ count: Int) -> String { counted(count, "commit", "commits") }
 
+    /// What a stash holds. git refuses to make an empty stash, so one with no files holds staged changes alone.
+    public static func stashSize(_ count: Int) -> String { count == 0 ? "staged changes only" : files(count) }
+
     public static func weight(_ value: Double) -> String {
         Int(value.rounded()).formatted()
     }
@@ -99,7 +102,7 @@ public enum AgentTask {
         case .unpushed: return "\(RepositoryText.commits(piece.amount)) not on the server"
         case .detached: return "\(RepositoryText.commits(piece.amount)) on no branch"
         case .unmerged: return "\(RepositoryText.commits(piece.amount)) not merged into \(literal(repository.base))"
-        case .stash: return (piece.stash?.text.map { "stash \(literal($0))" } ?? "unnamed stash") + " with \(RepositoryText.files(piece.amount))"
+        case .stash: return (piece.stash?.text.map { "stash \(literal($0))" } ?? "unnamed stash") + " with \(RepositoryText.stashSize(piece.amount))"
         case .leftover: return "merged into \(literal(repository.base))"
         }
     }
@@ -136,7 +139,8 @@ public enum AgentTask {
                 lines.append("- \(RepositoryText.commits(piece.amount)) on the server that \(literal(repository.base)) doesn't have, the latest from \(RepositoryText.ago(piece.date, now: now)).")
             case .stash:
                 if let stash = piece.stash {
-                    lines.append("- " + (stash.text.map { "The stash \(literal($0))" } ?? "An unnamed stash") + " with \(RepositoryText.files(piece.amount)), from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash); `git stash show -p --include-untracked \(stash.hash)` shows it.")
+                    // What was staged is a commit of its own, the stash's second parent, which `git stash show` leaves out.
+                    lines.append("- " + (stash.text.map { "The stash \(literal($0))" } ?? "An unnamed stash") + " with \(RepositoryText.stashSize(piece.amount)), from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash). `git stash show -p --include-untracked \(stash.hash)` shows its files, and `git show \"\(stash.hash)^2\"` what was staged when it was made.")
                 }
             case .leftover:
                 lines.append("- The branch is already merged into \(literal(repository.base))" + (place.worktree == nil ? "." : ", and the worktree has nothing uncommitted."))

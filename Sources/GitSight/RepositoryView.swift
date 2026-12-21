@@ -502,9 +502,10 @@ private struct StashRow: View {
 
     static func id(_ piece: WorkPiece) -> String { "stash:\(piece.stash?.hash ?? "")" }
 
-    /// After the branch: "· 2 files", "· deleted · 2 files", or "no branch · 2 files" where there is none.
+    /// After the branch: "· 2 files", "· deleted · 2 files", or "no branch · 2 files" where there is none;
+    /// "staged changes only" in place of the files for a stash that holds no others.
     private var detail: String {
-        let files = RepositoryText.files(piece.amount)
+        let files = RepositoryText.stashSize(piece.amount)
         if piece.stash?.branch == nil { return "no branch · \(files)" }
         return place.isDeletedBranch ? "· deleted · \(files)" : "· \(files)"
     }

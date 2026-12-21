@@ -131,7 +131,8 @@ struct RepositoryGraph: View {
             if let filesError {
                 layout.rows.append(("\(owner)|error", .note(filesError)))
             } else if let files {
-                if files.isEmpty { layout.rows.append(("\(owner)|empty", .note("No files changed"))) }
+                // A stash with no files lists none; git makes no empty stash, so it holds staged changes alone.
+                if files.isEmpty { layout.rows.append(("\(owner)|empty", .note(owner.hasPrefix("stash:") ? "Staged changes only" : "No files changed"))) }
                 layout.rows += files.map { ("\(owner)|\($0.path)", .file($0)) }
             } else {
                 layout.rows.append(("\(owner)|loading", .note(nil)))

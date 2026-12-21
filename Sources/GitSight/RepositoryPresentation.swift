@@ -221,7 +221,7 @@ enum WorkText {
         case .unmerged:
             return "\(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
         case .stash:
-            return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.files(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
+            return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.stashSize(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
             let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing in the worktree is uncommitted, though it may hold ignored files"
             // git keeps no date of the merge; the branch's last commit is what is known.
