@@ -564,10 +564,10 @@ private struct WorkChip: View {
             model.select(place, piece: piece)
         } label: {
             HStack(spacing: 3) {
-                Image(systemName: piece.kind.systemImage)
+                Image(systemName: WorkText.systemImage(piece, in: place))
                     .imageScale(.small)
                 if piece.kind == .leftover {
-                    Text("merged")
+                    Text(WorkText.badge(place))
                 } else if piece.kind != .stash {
                     Text(piece.amount.formatted())
                         .fontWeight(verdict == .forgotten ? .semibold : .medium)
@@ -913,7 +913,7 @@ private struct FactButton: View {
             model.select(place, piece: piece)
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: piece.kind.systemImage)
+                Image(systemName: WorkText.systemImage(piece, in: place))
                     .imageScale(.small)
                     .foregroundStyle(verdict == .abandoned || verdict == .forgotten ? verdict.color : Color.secondary)
                     .frame(width: 16)

@@ -223,10 +223,15 @@ enum WorkText {
         case .stash:
             return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.stashSize(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
-            let rest = place.branch?.merged == .sameChanges ? "Check that \(repository.base) still has its changes before deleting it"
-                : place.worktree == nil ? "The branch can be deleted" : "Nothing in the worktree is uncommitted, though it may hold ignored files"
+            // Only a branch whose commits the base holds, with no worktree, is called one that can be deleted.
+            let worktree = "Nothing in the worktree is uncommitted, though it may hold ignored files"
+            let rest: String? = switch place.branch?.merged {
+            case .sameChanges?: "Check that \(repository.base) still has its changes before it goes"
+            case .inLine?: place.worktree == nil ? nil : worktree
+            default: place.worktree == nil ? "The branch can be deleted" : worktree
+            }
             // git keeps no date of the merge; the branch's last commit is what is known.
-            return "\(merged(place, base: repository.base)), last commit \(RepositoryText.ago(piece.date, now: now)). \(rest)"
+            return "\(merged(place, base: repository.base)), last commit \(RepositoryText.ago(piece.date, now: now))" + (rest.map { ". \($0)" } ?? "")
         }
     }
 
@@ -236,6 +241,17 @@ enum WorkText {
         return piece.kind == .leftover
             ? "Kept on purpose. \(merged(place, base: repository.base)), last commit \(RepositoryText.ago(piece.date, now: now))"
             : "Kept on purpose, with \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
+    }
+
+    /// A piece's icon on its place. A branch that only looks squash-merged gets the merge arrow, not a checkmark,
+    /// which would read as confirmed.
+    static func systemImage(_ piece: WorkPiece, in place: WorkPlace) -> String {
+        piece.kind == .leftover && place.branch?.merged == .sameChanges ? "arrow.triangle.merge" : piece.kind.systemImage
+    }
+
+    /// A leftover's word in its row: merged, or only looks it.
+    static func badge(_ place: WorkPlace) -> String {
+        place.branch?.merged == .sameChanges ? "looks merged" : "merged"
     }
 
     /// What is known of a merged branch: in the base, in another long-lived line only, or only the same changes.
