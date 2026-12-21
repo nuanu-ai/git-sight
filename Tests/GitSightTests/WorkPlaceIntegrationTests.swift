@@ -233,6 +233,8 @@ enum WorkPlaceIntegrationTests {
         let lead = repository(branches: [branch("open", daysAgo: 50, unmerged: 1)], stashes: [stash]).lead(now: now)
         try expectEqual(lead?.kind, .stash, "a forgotten stash leads over older abandoned work")
         try expectEqual(lead?.verdict(now: now), .forgotten, "a stash left for a month is forgotten")
+        let older = StashSnapshot(name: "stash@{1}", hash: "2222222222222222222222222222222222222222", message: "On main: first", date: daysAgo(60))
+        try expectEqual(repository(branches: [], stashes: [stash, older]).lead(now: now)?.stash, older, "of two forgotten stashes the older leads")
 
         let leftover = repository(branches: [branch("done", daysAgo: 20, unmerged: 0)]).lead(now: now)
         try expectEqual(leftover?.kind, .leftover, "a merged branch left for weeks is the only work")
