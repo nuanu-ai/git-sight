@@ -105,6 +105,12 @@ private struct PlaceList: View {
                 guard let id = model.selectedListID else { return }
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id) }
             }
+            // A group shown open for the selection is remembered as opened, so a click on a row below it does not
+            // fold it and move that row from under the pointer. Its chevron still folds it: that moves the selection out first.
+            .onChange(of: Group.allCases.filter { holdsSelection($0, branches: sections.branches) }, initial: true) { _, held in
+                if held.contains(.leftover) { showsLeftovers = true }
+                if held.contains(.kept) { showsKept = true }
+            }
         }
         .focusable()
         .focused($isFocused)
