@@ -120,7 +120,9 @@ enum AgentTaskIntegrationTests {
 
     /// Between copying a task and running its commands, a branch may move or a worktree switch to another branch.
     /// Every task names each branch with the commit it was at when copied and tells the agent to stop and report
-    /// if a branch is no longer there or a worktree no longer on its branch.
+    /// if a branch is no longer there or a worktree no longer on its branch. A stash is dropped by its position,
+    /// which shifts when another stash is made: the task names it by its commit and gives the command that finds
+    /// its position at the time.
     static func testATaskNamesTheCommitEachBranchWasAt() throws {
         let rootURL = scratchURL()
         defer { try? FileManager.default.removeItem(at: rootURL) }
@@ -136,8 +138,11 @@ enum AgentTaskIntegrationTests {
         try runGit(in: repositoryURL, ["branch", "held"])
         try runGit(in: repositoryURL, ["push", "origin", "done", "held"])
         try runGit(in: repositoryURL, ["worktree", "add", rootURL.appendingPathComponent("held-tree").path, "held"])
+        try "aside\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "aside"])
 
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let stash = try require(snapshot.stashes.first, "main has a stash")
         try expectEqual(snapshot.places.compactMap(\.branch?.name).sorted(), ["attempt", "done", "held", "main"], "every branch has a place")
         let tasks = [
             ("the repository's task", AgentTask.repository(snapshot), snapshot.places.filter { !$0.pieces.isEmpty }),
@@ -150,6 +155,17 @@ enum AgentTaskIntegrationTests {
                 try expectEqual(task.contains("\(AgentTask.literal(branch.name)) at \(branch.tip ?? "?")"), true, "\(what) names \(branch.name) with its commit")
             }
             try expectEqual(task.contains("stop and tell me"), true, "\(what) says to stop if a branch moved or a worktree switched")
+        }
+        // Another stash, made after the copy, moves the listed one to stash@{1}.
+        try "later\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["stash", "push", "-m", "later"])
+        for (what, task, _) in tasks where task.contains(stash.hash) {
+            let command = try require(code(in: task).first { $0.hasPrefix("git stash list") }, "\(what) gives the command that finds a stash's position")
+            let listed = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, command.split(separator: " ").dropFirst().map(String.init))
+            try expectEqual(
+                listed.split(separator: "\n").first { $0.hasSuffix(stash.hash) }.map { $0.hasPrefix("stash@{1}") }, true,
+                "\(what): that command finds the stash where it is now"
+            )
         }
     }
 
