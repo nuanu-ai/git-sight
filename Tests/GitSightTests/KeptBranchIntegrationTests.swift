@@ -116,8 +116,8 @@ enum KeptBranchIntegrationTests {
     }
 
     /// A place is kept when its branch is, whether or not the mark sets any work aside: a merged branch inside the
-    /// cleanup lag, one checked out in the main worktree, a second worktree on the same branch. A branch with commits
-    /// only on this Mac is never kept, though its mark still holds.
+    /// cleanup lag, one checked out in the main worktree, a second worktree on the same branch. A branch whose commits
+    /// are now only on this Mac is not kept, and its mark ends: the state the owner kept is gone.
     static func testKeptFollowsTheMark() throws {
         let fixture = try makeRepository()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -156,8 +156,8 @@ enum KeptBranchIntegrationTests {
 
         try runGit(in: repositoryURL, ["update-ref", "-d", "refs/remotes/origin/spike"])
         let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
-        try expectEqual(marks.filter { $0.holds(in: snapshot) }.count, 3, "a branch whose commits are now only on this Mac still has its mark")
-        try expectEqual(snapshot.keeping(marks).keptBranches, ["attempt", "fresh"], "but is not kept")
+        try expectEqual(marks.filter { $0.lapses(in: snapshot) }.map(\.branch), ["spike"], "a branch whose commits are now only on this Mac ends its mark")
+        try expectEqual(snapshot.keeping(marks).keptBranches, ["attempt", "fresh"], "and is not kept")
         try expectEqual(try places().last, "spike: unpushed 1", "and its commits count")
     }
 
