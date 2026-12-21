@@ -135,7 +135,8 @@ private struct PlaceList: View {
             return left.isMainWorktree && !right.isMainWorktree
         }
         var sections = Sections()
-        let places = repository.places.filter { model.shows($0, in: repository) }
+        // The selected row stays whatever the filter says, so the list never loses what the graph shows.
+        let places = repository.places.filter { model.shows($0, in: repository) || $0.id == model.selectedPlaceID }
         sections.worktrees = places.filter { $0.worktree != nil }.sorted(by: heaviest)
         sections.branches = places.filter { $0.worktree == nil && $0.branch != nil && !$0.isOnlyStashes }.sorted(by: heaviest)
         sections.stashes = places.flatMap { place in place.pieces.filter { $0.kind == .stash }.map { (place, $0) } }
