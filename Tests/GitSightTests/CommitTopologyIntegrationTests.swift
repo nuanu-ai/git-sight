@@ -522,12 +522,17 @@ enum CommitTopologyIntegrationTests {
         try runGit(in: repositoryURL, ["commit", "--allow-empty", "-m", "Pushed by a colleague"])
         try runGit(in: repositoryURL, ["push", "-u", "origin", "feature"])
         try runGit(in: repositoryURL, ["reset", "--hard", "HEAD~1"])
+        // A worktree whose folder was deleted by hand: git still lists it, but nothing is checked out there.
+        let goneURL = rootURL.appendingPathComponent("gone")
+        try runGit(in: repositoryURL, ["worktree", "add", "-b", "gone", goneURL.path, "main"])
+        try runGit(in: goneURL, ["commit", "--allow-empty", "-m", "Gone"])
+        try FileManager.default.removeItem(at: goneURL)
 
         let history = try RepositoryInspector().repositoryHistory(in: repositoryURL, everyBranch: false, base: "refs/remotes/origin/main")
         try expectEqual(
             Set(history.map(\.subject)),
             ["Main", "Main later", "Agent", "Feature", "Pushed by a colleague"],
-            "the branches checked out in worktrees, their copies on the server and the base are in the graph, other branches are not"
+            "the branches checked out in worktrees, their copies on the server and the base are in the graph, other branches are not, nor one whose worktree folder is gone"
         )
 
         // A branch started with --orphan has no commits yet, and naming it would fail the log.
