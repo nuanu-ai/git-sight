@@ -232,7 +232,7 @@ private struct LeftoversTaskButton: View {
     var body: some View {
         let copied = model.copiedID == Self.id
         Button {
-            model.copy(WorkText.task(forLeftoversIn: repositories), id: Self.id)
+            model.copy(AgentTask.leftovers(in: repositories), id: Self.id)
         } label: {
             Image(systemName: copied ? "checkmark" : "doc.on.clipboard")
                 .frame(width: 16)

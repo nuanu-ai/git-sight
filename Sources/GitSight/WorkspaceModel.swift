@@ -783,7 +783,7 @@ final class WorkspaceModel {
     func task(for place: WorkPlace) -> String? {
         guard let repository = selectedRepository else { return nil }
         let files = place.worktree.flatMap { openRow == .uncommitted($0.path) ? rowFiles : nil }
-        return WorkText.task(for: place, in: repository, files: files)
+        return AgentTask.place(place, in: repository, files: files)
     }
 
     func copy(_ text: String, id: String) {

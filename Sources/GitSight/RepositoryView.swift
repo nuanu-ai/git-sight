@@ -199,7 +199,7 @@ private struct PlaceList: View {
                 if repository.hasFindings {
                     CopyButton(model: model, id: repository.path.path,
                                help: "Copy a task for an agent to sort out everything in this repository") {
-                        WorkText.task(for: repository, now: now)
+                        AgentTask.repository(repository, now: now)
                     }
                 }
             }
