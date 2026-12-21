@@ -170,6 +170,8 @@ enum AgentTaskIntegrationTests {
         let place = AgentTask.place(tuned, in: snapshot)
         try expectEqual(place.contains("looks squash-merged") && !place.contains("already merged"), true, "its task says it looks squash-merged")
         try expectEqual(place.contains("still has"), true, "and has the agent check the base still has the changes")
+        let whole = AgentTask.repository(snapshot)
+        try expectEqual(whole.contains("looks squash-merged") && whole.contains("still has"), true, "so does the repository's task")
         try expectEqual(AgentTask.place(done, in: snapshot).contains("looks squash-merged"), false, "a branch main holds is merged for certain")
         let all = AgentTask.leftovers(in: [snapshot]).components(separatedBy: "\n")
         let heading = try require(all.firstIndex { $0.contains("look squash-merged") }, "the leftovers task has a list of look-alikes")
