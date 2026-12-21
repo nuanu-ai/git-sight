@@ -255,8 +255,8 @@ enum UnfinishedWorkIntegrationTests {
     }
 
     /// The leftovers are what one task can clear across repositories: each merged branch past the cleanup lag,
-    /// squash-merged ones included, with the linked worktree that holds one. A kept branch, one merged just now
-    /// and an unmerged one are not among them.
+    /// squash-merged ones included, with the linked worktree that holds one. A kept branch, one merged just now,
+    /// an unmerged one and a merged one that still holds a stash are not among them.
     static func testLeftoversAreTheMergedBranchesThatCanGo() throws {
         let rootURL = scratchURL()
         let originURL = rootURL.appendingPathComponent("origin.git")
@@ -276,11 +276,15 @@ enum UnfinishedWorkIntegrationTests {
         try commit("readme.txt", "start\n", days: 40)
         try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
         try runGit(in: repositoryURL, ["push", "-u", "origin", "main"])
-        for (branch, days) in [("merged", 30), ("kept", 30), ("held", 30), ("squashed", 30), ("open", 30), ("fresh", 0)] {
+        for (branch, days) in [("merged", 30), ("kept", 30), ("held", 30), ("squashed", 30), ("open", 30), ("fresh", 0), ("stashed", 30)] {
             try runGit(in: repositoryURL, ["checkout", "-b", branch, "main"])
             try commit("\(branch).txt", "first\n", days: days)
             try commit("\(branch).txt", "first\nsecond\n", days: days)
             try runGit(in: repositoryURL, ["push", "-u", "origin", branch])
+            if branch == "stashed" {
+                try "aside\n".write(to: repositoryURL.appendingPathComponent("stashed.txt"), atomically: true, encoding: .utf8)
+                try runGit(in: repositoryURL, ["stash", "push", "-m", "aside"])
+            }
             try runGit(in: repositoryURL, ["checkout", "main"])
             switch branch {
             case "open": break
@@ -300,7 +304,7 @@ enum UnfinishedWorkIntegrationTests {
         try expectEqual(
             snapshot.leftovers.map { "\($0.worktree?.path.lastPathComponent ?? "-") \($0.branchName ?? "-")" },
             ["held-tree held", "- merged", "- squashed"],
-            "the merged branches that can go, the one a worktree holds with it"
+            "the merged branches that can go, the one a worktree holds with it, and none that holds other work"
         )
     }
 
