@@ -2,6 +2,7 @@ import Foundation
 import GitSightCore
 
 enum RepositoryDiscoveryIntegrationTests {
+    /// A folder deleted mid-scan has nothing left to read and is no problem; one that cannot be read is reported.
     static func testFolderDeletedDuringTheWalkIsNotAProblem() throws {
         let fileManager = FileManager.default
         let rootURL = URL(fileURLWithPath: #filePath)
@@ -11,9 +12,15 @@ enum RepositoryDiscoveryIntegrationTests {
             .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
         let doomedURL = rootURL.appendingPathComponent("doomed", isDirectory: true)
         let keptURL = rootURL.appendingPathComponent("kept", isDirectory: true)
+        let lockedURL = rootURL.appendingPathComponent("locked", isDirectory: true)
         try fileManager.createDirectory(at: doomedURL.appendingPathComponent("inner"), withIntermediateDirectories: true)
         try fileManager.createDirectory(at: keptURL, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: rootURL) }
+        try fileManager.createDirectory(at: lockedURL.appendingPathComponent("inner"), withIntermediateDirectories: true)
+        try fileManager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedURL.path)
+        defer {
+            try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedURL.path)
+            try? fileManager.removeItem(at: rootURL)
+        }
         try runGit(in: keptURL, ["init"])
 
         // Something else deletes the folder after the walk listed it and before it got there,
@@ -24,7 +31,7 @@ enum RepositoryDiscoveryIntegrationTests {
         }, issue: { url, _ in problems.append(url.lastPathComponent) })
 
         try expectEqual(found.map(\.lastPathComponent), ["kept"], "the rest of the folder is still searched")
-        try expectEqual(problems, [], "a folder that is gone has nothing to read, so it is no problem")
+        try expectEqual(problems, ["locked"], "a folder that is gone has nothing to read, so it is no problem; one that cannot be read is")
     }
 
     static func testLinkedWorktreesReportThroughTheirMainRepository() throws {
