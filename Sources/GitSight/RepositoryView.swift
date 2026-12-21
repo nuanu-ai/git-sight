@@ -279,7 +279,7 @@ private struct PlaceList: View {
             case .unmerged:
                 subtitle("not merged into \(repository.base)")
             case .leftover:
-                fold(group, "merged, safe to remove · \(places.count)", shown: $showsLeftovers, sections: sections)
+                fold(group, "merged, left behind · \(places.count)", shown: $showsLeftovers, sections: sections)
             case .kept:
                 fold(group, "kept on purpose · \(places.count)", shown: $showsKept, sections: sections)
             }

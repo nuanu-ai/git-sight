@@ -245,9 +245,10 @@ private struct LeftoversTaskButton: View {
         }
         .buttonStyle(.borderless)
         .foregroundStyle(.secondary)
+        // Some may only look squash-merged, so the help does not call them all merged.
         .help(count == 1
-              ? "Copy a task for an agent to remove this merged branch"
-              : "Copy one task for an agent to remove all \(count) merged branches")
+              ? "Copy a task for an agent to check this leftover branch and remove it"
+              : "Copy one task for an agent to check \(count) leftover branches and remove them")
         .accessibilityLabel("Copy task for all leftovers")
         .accessibilityValue(copied ? "Copied" : "")
     }

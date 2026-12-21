@@ -131,7 +131,7 @@ enum WorkColumn: String, CaseIterable, Identifiable {
         case .unpushed: return "\(RepositoryText.commits(value)) only on this Mac"
         case .stashes: return RepositoryText.counted(value, "stash", "stashes")
         case .unmerged: return "\(RepositoryText.counted(value, "branch", "branches")) not merged into \(base)"
-        case .leftovers: return "\(RepositoryText.counted(value, "branch", "branches")) merged and safe to remove"
+        case .leftovers: return "\(RepositoryText.counted(value, "branch", "branches")) merged and left behind"
         }
     }
 }
