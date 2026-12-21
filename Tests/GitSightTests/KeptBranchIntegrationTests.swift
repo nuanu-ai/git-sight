@@ -230,6 +230,21 @@ enum KeptBranchIntegrationTests {
         try expectEqual(viaLink.keeping([markedViaRepository]).keptBranches, ["attempt"], "and the other way round")
     }
 
+    /// Stored marks are read whatever was stored: an entry this version cannot read, a number or a string among
+    /// them, is skipped and loses no other, and a value that is no list of entries reads as no marks.
+    static func testStoredMarksReadWhateverWasStored() throws {
+        let mark = KeptBranch(repository: URL(fileURLWithPath: "/tmp/repository"), branch: "attempt", tip: "0123abcd")
+        let entry = String(decoding: try JSONEncoder().encode(mark), as: UTF8.self)
+        let stored = { (json: String) in KeptBranch.stored(in: Data(json.utf8)) }
+        try expectEqual(
+            stored("[7, \(entry), \"attempt\", null, true, {\"branch\": \"attempt\"}, [\(entry)]]"), [mark],
+            "the one entry that reads is kept, the rest skipped"
+        )
+        for value in ["7", "\"attempt\"", "null", "{\"branch\": \"attempt\"}", "not json", ""] {
+            try expectEqual(stored(value), [], "a stored \(value.debugDescription) reads as no marks")
+        }
+    }
+
     private static func tip(of branch: String, in repositoryURL: URL) throws -> String {
         try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "refs/heads/\(branch)"])
     }
