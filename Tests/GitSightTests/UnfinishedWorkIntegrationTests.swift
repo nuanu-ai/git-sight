@@ -32,6 +32,8 @@ enum UnfinishedWorkIntegrationTests {
         try runGit(in: repositoryURL, ["push", "-u", "origin", "trunk"])
         // The server says which branch is the default, as a clone records it.
         try runGit(in: repositoryURL, ["remote", "set-head", "origin", "trunk"])
+        // An old main stays on the server beside it, as after a rename of the default branch.
+        try runGit(in: repositoryURL, ["push", "origin", "trunk:main"])
 
         for (branch, days) in [("open", 20), ("merged", 30), ("squashed", 30)] {
             try runGit(in: repositoryURL, ["checkout", "-b", branch, "trunk"])
@@ -109,7 +111,7 @@ enum UnfinishedWorkIntegrationTests {
 
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         let branches = Dictionary(uniqueKeysWithValues: snapshot.branches.map { ($0.name, $0) })
-        try expectEqual(snapshot.baseBranch, "trunk", "the server's default branch is the base, whatever its name")
+        try expectEqual(snapshot.baseBranch, "trunk", "the server's default branch is the base, whatever its name, an old main beside it")
         try expectEqual(branches["trunk"]?.isBase, true, "the local trunk is the base")
         try expectEqual(branches["open"]?.isBase, false, "a feature branch is not the base")
         try expectEqual(branches["open"]?.unmergedCommits, 2, "a branch never merged has its commits outside the base")
