@@ -431,11 +431,10 @@ public struct RepositoryInspector {
     }
 
     private func worktreeEntries(in repositoryURL: URL) throws -> [(path: URL, head: String?, branch: String?, isBare: Bool)] {
-        // With -z (git 2.36) each line ends in NUL, so a path with a newline is read whole; an older git gets lines.
-        let result = try git.run(in: repositoryURL, ["worktree", "list", "--porcelain", "-z"])
-        let lines = result.status == 0
-            ? String(decoding: result.standardOutput, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
-            : try git.output(in: repositoryURL, ["worktree", "list", "--porcelain"]).split(separator: "\n", omittingEmptySubsequences: false)
+        // With -z each line ends in NUL, so a path with a newline is read whole. -z came in git 2.36, and macOS 14's
+        // Command Line Tools ship 2.39 or newer; where it fails, the inspection fails rather than guess at lines.
+        let lines = try git.output(in: repositoryURL, ["worktree", "list", "--porcelain", "-z"])
+            .split(separator: "\0", omittingEmptySubsequences: false)
         var entries: [(path: URL, head: String?, branch: String?, isBare: Bool)] = []
         var path: String?
         var head: String?
