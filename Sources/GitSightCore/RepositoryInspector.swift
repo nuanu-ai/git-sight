@@ -431,26 +431,30 @@ public struct RepositoryInspector {
     }
 
     private func worktreeEntries(in repositoryURL: URL) throws -> [(path: URL, head: String?, branch: String?, isBare: Bool)] {
-        let output = try git.output(in: repositoryURL, ["worktree", "list", "--porcelain"])
+        // With -z (git 2.36) each line ends in NUL, so a path with a newline is read whole; an older git gets lines.
+        let result = try git.run(in: repositoryURL, ["worktree", "list", "--porcelain", "-z"])
+        let lines = result.status == 0
+            ? String(decoding: result.standardOutput, as: UTF8.self).split(separator: "\0", omittingEmptySubsequences: false)
+            : try git.output(in: repositoryURL, ["worktree", "list", "--porcelain"]).split(separator: "\n", omittingEmptySubsequences: false)
         var entries: [(path: URL, head: String?, branch: String?, isBare: Bool)] = []
-        for block in output.components(separatedBy: "\n\n") where !block.isEmpty {
-            var path: String?
-            var head: String?
-            var branch: String?
-            var isBare = false
-            for line in block.split(whereSeparator: \.isNewline) {
-                if line.hasPrefix("worktree ") {
-                    path = String(line.dropFirst("worktree ".count))
-                } else if line.hasPrefix("HEAD ") {
-                    head = String(line.dropFirst("HEAD ".count))
-                } else if line.hasPrefix("branch refs/heads/") {
-                    branch = String(line.dropFirst("branch refs/heads/".count))
-                } else if line == "bare" {
-                    isBare = true
-                }
+        var path: String?
+        var head: String?
+        var branch: String?
+        var isBare = false
+        // An empty line ends each worktree.
+        for line in lines + [""] {
+            if line.isEmpty {
+                if let path { entries.append((URL(fileURLWithPath: path, isDirectory: true), head, branch, isBare)) }
+                (path, head, branch, isBare) = (nil, nil, nil, false)
+            } else if line.hasPrefix("worktree ") {
+                path = String(line.dropFirst("worktree ".count))
+            } else if line.hasPrefix("HEAD ") {
+                head = String(line.dropFirst("HEAD ".count))
+            } else if line.hasPrefix("branch refs/heads/") {
+                branch = String(line.dropFirst("branch refs/heads/".count))
+            } else if line == "bare" {
+                isBare = true
             }
-            guard let path else { continue }
-            entries.append((URL(fileURLWithPath: path, isDirectory: true), head, branch, isBare))
         }
         return entries
     }
