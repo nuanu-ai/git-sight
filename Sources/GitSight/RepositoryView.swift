@@ -626,7 +626,7 @@ private struct KeepButton: View {
         }
         .buttonStyle(.bordered)
         .help(kept
-              ? "Kept on purpose while the branch stays at this commit. Click to count its work again."
+              ? "Kept on purpose while the branch stays at this commit and the server has it. Click to count its work again."
               : "Keep this branch on purpose. While it stays at this commit, its work on the server doesn't count. git-sight remembers this in its own settings and writes nothing to the repository.")
         .accessibilityLabel("Keep branch on purpose")
         .accessibilityValue(kept ? "Kept" : "Not kept")

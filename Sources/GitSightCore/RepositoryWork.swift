@@ -197,11 +197,12 @@ public struct KeptBranch: Hashable, Codable {
         belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
     }
 
-    /// Whether the read shows the branch at another commit, so the owner's decision is about a commit the branch
-    /// no longer points at and the mark can go. A read without the branch says nothing: git skips a ref it cannot
-    /// read, and a deleted branch may be made again at the marked commit.
+    /// Whether the read shows the branch at another commit, or with commits only on this Mac, so the owner's
+    /// decision is about a state that is gone and the mark can go: such commits always count, and a mark that keeps
+    /// nothing would show nowhere. A read without the branch says nothing: git skips a ref it cannot read, and a
+    /// deleted branch may be made again at the marked commit.
     public func lapses(in snapshot: RepositorySnapshot) -> Bool {
-        belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip != tip }
+        belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && ($0.tip != tip || $0.unpushedCommits > 0) }
     }
 
     /// Whether the mark is on the repository at `url`, whichever path, through links or not, reaches it.

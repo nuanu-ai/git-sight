@@ -448,7 +448,7 @@ struct WeightInfo: View {
                 .padding(.vertical, 4)
             Text("Size is the number of files for uncommitted work and stashes, and the number of commits for the rest. A merged branch counts as one.")
                 .foregroundStyle(.secondary)
-            Text("A branch you keep on purpose weighs nothing while it stays at the commit you kept. Its stashes and uncommitted files still count.")
+            Text("A branch you keep on purpose weighs nothing while it stays at the commit you kept and the server has that commit. Its stashes and uncommitted files still count.")
                 .foregroundStyle(.secondary)
             scale("Age", WeightScale.ages)
             scale("Risk", WeightScale.risks)
