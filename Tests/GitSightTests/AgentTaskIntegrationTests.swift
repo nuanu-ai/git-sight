@@ -262,6 +262,34 @@ enum AgentTaskIntegrationTests {
         try expectEqual(whole.contains("show me a plan first") && whole.contains("Don't delete anything until I confirm"), true, "the repository's task asks for a plan first")
     }
 
+    /// A place's task says what the place holds: that a merged branch's worktree has nothing uncommitted, which a
+    /// branch with no worktree has nothing to say about, and the uncommitted files by name, at most 30 of them.
+    static func testAPlaceTaskSaysWhatItHolds() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeLeftovers(in: rootURL, dirtyFiles: 31)
+        let inspector = RepositoryInspector()
+        let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+        let tree = try require(snapshot.places.first { $0.branchName == "tree" }, "the linked worktree is a place")
+        let done = try require(snapshot.places.first { $0.branchName == "done" }, "done is a place")
+        try expectEqual(AgentTask.place(tree, in: snapshot).contains("The worktree has nothing uncommitted."), true, "the merged branch's worktree is clean")
+        try expectEqual(AgentTask.place(done, in: snapshot).contains("nothing uncommitted"), false, "a branch with no worktree has none to be clean")
+
+        func listed() throws -> String {
+            let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+            let main = try require(snapshot.places.first { $0.branchName == "main" }, "main is a place")
+            let task = AgentTask.place(main, in: snapshot, files: try inspector.uncommittedFiles(in: repositoryURL))
+            return try require(task.components(separatedBy: "\n").first { $0.hasPrefix("  Files: ") }, "the task lists the files")
+        }
+        let many = try listed()
+        try expectEqual(try strings(in: many).count, 30, "of 31 uncommitted files the task names 30")
+        try expectEqual(many.hasSuffix(", and 1 more."), true, "and says how many more there are")
+        for number in 3...31 { try FileManager.default.removeItem(at: repositoryURL.appendingPathComponent(String(format: "draft-%02d.txt", number))) }
+        let few = try listed()
+        try expectEqual(try strings(in: few).count, 2, "of 2 it names both")
+        try expectEqual(few.contains("more"), false, "and claims no more")
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {
