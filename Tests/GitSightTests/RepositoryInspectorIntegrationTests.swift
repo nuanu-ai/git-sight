@@ -122,6 +122,7 @@ enum RepositoryInspectorIntegrationTests {
             ("the checked-out graph leaves other branches out", CommitTopologyIntegrationTests.testCheckedOutHistoryLeavesOtherBranchesOut),
             ("history reads further when asked for more", CommitTopologyIntegrationTests.testHistoryReadsFurtherWhenAskedForMore),
             ("reading never runs programs from repository config", GitSafetyIntegrationTests.testReadingNeverRunsProgramsFromRepositoryConfig),
+            ("a worktree's own config runs no program", GitSafetyIntegrationTests.testAWorktreesOwnConfigRunsNoProgram),
             ("filters the user set up still apply", GitSafetyIntegrationTests.testFiltersTheUserSetUpStillApply),
             ("diffs read any file as git stores it", FileDiffIntegrationTests.testDiffsReadAnyFileAsGitStoresIt),
             ("work not in the base branch is unfinished", UnfinishedWorkIntegrationTests.testWorkNotInTheBaseBranchIsUnfinished),
