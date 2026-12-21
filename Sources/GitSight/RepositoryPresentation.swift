@@ -342,6 +342,7 @@ enum WorkText {
                 }
             case .leftover:
                 lines.append("- The branch is already merged into \(repository.base)" + (place.worktree == nil ? "." : ", and the worktree holds nothing else."))
+                lines.append("  " + squashNote)
             }
         }
         if place.isKept {
@@ -361,6 +362,27 @@ enum WorkText {
             lines.append("- \(name(place))\(kept): " + place.pieces.map { brief($0, repository: repository) }.joined(separator: ", ") + idle)
         }
         lines.append("Go through it in this order and show me a plan first: what to keep, what to merge, what can go. Don't delete anything until I confirm.")
+        return lines.joined(separator: "\n")
+    }
+
+    /// git reads a squash-merged branch as unmerged: its own commits never reached the base.
+    private static let squashNote = "If it went in as a squash merge, `git branch -d` may refuse it as not fully merged. If it does, don't force it: tell me how you checked that its changes are in."
+
+    /// Every leftover in `repositories`, for one pass over all of them.
+    static func task(forLeftoversIn repositories: [RepositorySnapshot]) -> String {
+        let found = repositories.map { ($0, $0.leftovers) }.filter { !$0.1.isEmpty }
+        var lines = ["Merged branches left behind in \(RepositoryText.counted(found.count, "repository", "repositories")):"]
+        for (repository, places) in found {
+            lines += ["", "In \(RepositoryText.path(repository.path)), merged into \(repository.base):"]
+            lines += places.map { place in
+                "- branch \(place.branchLabel)" + (place.worktree.map { ", checked out in the worktree \(RepositoryText.path($0.path))" } ?? "")
+            }
+        }
+        lines += [
+            "",
+            "Each one is already merged, so removing it should lose nothing. Check each anyway: its changes are in the base branch, and its worktree has nothing uncommitted. Then list the commands, `git worktree remove` before `git branch -d` for a branch in a worktree, and wait for me to confirm before running them.",
+            "`git branch -d` may refuse a branch that went in as a squash merge, calling it not fully merged. If it does, don't force it: tell me which branches, and how you checked that their changes are in. Leave every other branch where it is, and don't use -D or --force."
+        ]
         return lines.joined(separator: "\n")
     }
 }

@@ -36,7 +36,7 @@ Repositories are sorted by weight: size × age × risk. Size is files for uncomm
 - **The graph.** All branches, remote branches, tags and worktrees, drawn the way VS Code draws it. Uncommitted files and stashes get rows of their own above the commit they sit on. Commits the server lacks sit on an orange band.
 - **Live.** An FSEvents watcher rereads only the repository that changed. Edits, commits and stashes show up within a second, and repositories touched in the last 15 minutes move up under "Live now".
 - **Files and diffs.** Click a row in the graph and its files open under it. Click a file and its diff opens below.
-- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do. It always asks the agent to wait for your go-ahead before deleting anything. A branch you keep is left out, or, when it still holds other work, named as one the agent must not delete.
+- **A task for your agent.** A button copies a self-contained request: what was found, where, and what to do. There is one for a repository and one for the selected branch or worktree, and next to the Leftovers total, one for every merged branch on screen with the worktrees that hold them. Every task asks the agent to wait for your go-ahead before deleting anything. A branch you keep is left out, or, when it still holds other work, named as one the agent must not delete.
 - **Readable.** ⌘+ and ⌘− scale all text, the graph included.
 
 ## Read-only, and it means it

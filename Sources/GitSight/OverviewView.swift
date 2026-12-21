@@ -40,7 +40,7 @@ struct OverviewView: View {
             })
             VStack(alignment: .leading, spacing: 0) {
                 OverviewHeader(model: model, columns: columns)
-                OverviewTotals(repositories: all, columns: columns, now: now)
+                OverviewTotals(model: model, repositories: all, columns: columns, now: now)
                 ForEach(rows, id: \.path) { repository in
                     OverviewRow(model: model, repository: repository, columns: columns, now: now, maxWeight: maxWeight, maxValue: maxValue) { column in
                         model.open(repository, column: column)
@@ -163,6 +163,7 @@ private struct OverviewHeader: View {
 }
 
 private struct OverviewTotals: View {
+    let model: WorkspaceModel
     let repositories: [RepositorySnapshot]
     let columns: OverviewColumns
     let now: Date
@@ -184,11 +185,20 @@ private struct OverviewTotals: View {
                 HStack(spacing: 4) {
                     // The total starts where the title does: past the icon when there is one, else at the column edge.
                     if columns.showsIcons { Color.clear.frame(width: 20, height: 1) }
-                    if value > 0 {
-                        Text(value.formatted()).fontWeight(.semibold)
-                        Text(value == 1 ? column.unit.one : column.unit.many)
-                            .textRole(.label)
-                            .foregroundStyle(.secondary)
+                    if value > 0, column == .leftovers {
+                        // Where the column is too narrow for the word, the word goes and the button stays.
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 4) {
+                                total(value, column)
+                                LeftoversTaskButton(model: model, repositories: repositories, count: value)
+                            }
+                            HStack(spacing: 4) {
+                                Text(value.formatted()).fontWeight(.semibold)
+                                LeftoversTaskButton(model: model, repositories: repositories, count: value)
+                            }
+                        }
+                    } else if value > 0 {
+                        total(value, column)
                     }
                 }
                 .padding(.horizontal, 8)
@@ -200,6 +210,41 @@ private struct OverviewTotals: View {
         .monospacedDigit()
         .frame(height: 34)
         .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private func total(_ value: Int, _ column: WorkColumn) -> some View {
+        Text(value.formatted()).fontWeight(.semibold)
+        Text(value == 1 ? column.unit.one : column.unit.many)
+            .textRole(.label)
+            .foregroundStyle(.secondary)
+    }
+}
+
+/// Copies one task for every leftover in the repositories on screen, as the Leftovers total counts them.
+/// The icon turns into a checkmark for a moment; the button keeps its size.
+private struct LeftoversTaskButton: View {
+    static let id = "leftovers"
+    let model: WorkspaceModel
+    let repositories: [RepositorySnapshot]
+    let count: Int
+
+    var body: some View {
+        let copied = model.copiedID == Self.id
+        Button {
+            model.copy(WorkText.task(forLeftoversIn: repositories), id: Self.id)
+        } label: {
+            Image(systemName: copied ? "checkmark" : "doc.on.clipboard")
+                .frame(width: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .help(count == 1
+              ? "Copy a task for an agent to remove this merged branch"
+              : "Copy one task for an agent to remove all \(count) merged branches")
+        .accessibilityLabel("Copy task for all leftovers")
+        .accessibilityValue(copied ? "Copied" : "")
     }
 }
 
