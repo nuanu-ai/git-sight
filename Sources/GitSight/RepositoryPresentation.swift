@@ -281,7 +281,8 @@ enum WorkText {
             return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.files(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
             let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing else is in the worktree, so it and the branch can go"
-            return "Merged into \(repository.base) \(RepositoryText.ago(piece.date, now: now)). \(rest)"
+            // git keeps no date of the merge; the branch's last commit is what is known.
+            return "Merged into \(repository.base), last commit \(RepositoryText.ago(piece.date, now: now)). \(rest)"
         }
     }
 
@@ -289,7 +290,7 @@ enum WorkText {
     static func kept(_ place: WorkPlace, repository: RepositorySnapshot, now: Date = Date()) -> String {
         guard let piece = place.kept else { return "Kept on purpose" }
         return piece.kind == .leftover
-            ? "Kept on purpose, merged into \(repository.base) \(RepositoryText.ago(piece.date, now: now))"
+            ? "Kept on purpose, merged into \(repository.base), last commit \(RepositoryText.ago(piece.date, now: now))"
             : "Kept on purpose, with \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
     }
 
@@ -343,6 +344,9 @@ enum WorkText {
                 lines.append("- The branch is already merged into \(repository.base)" + (place.worktree == nil ? "." : ", and the worktree holds nothing else."))
             }
         }
+        if place.isKept {
+            lines.append("- I keep this branch on purpose. Leave it where it is and don't delete it, even if it looks done.")
+        }
         lines.append("Find out what this is and what is worth keeping. Commit and push what's needed. For what can go, list the commands (`git worktree remove`, `git branch -d`, `git stash drop`) and wait for me to confirm before running them. Don't use -D or --force.")
         return lines.joined(separator: "\n")
     }
@@ -353,7 +357,8 @@ enum WorkText {
         var lines = ["Abandoned work in \(RepositoryText.path(repository.path)):"]
         for place in places {
             let idle = place.lead(now: now).map { "; idle for \(RepositoryText.age($0.date, now: now))" } ?? ""
-            lines.append("- \(name(place)): " + place.pieces.map { brief($0, repository: repository) }.joined(separator: ", ") + idle)
+            let kept = place.isKept ? " (I keep this branch on purpose, don't delete it)" : ""
+            lines.append("- \(name(place))\(kept): " + place.pieces.map { brief($0, repository: repository) }.joined(separator: ", ") + idle)
         }
         lines.append("Go through it in this order and show me a plan first: what to keep, what to merge, what can go. Don't delete anything until I confirm.")
         return lines.joined(separator: "\n")

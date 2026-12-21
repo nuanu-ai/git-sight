@@ -27,8 +27,11 @@ struct OverviewView: View {
         }
         let clean = all.filter { !$0.hasFindings }
         if rows.isEmpty, model.filter.isEmpty {
+            // Kept branches may be unmerged, so "merged" is said only when none is kept.
             ContentUnavailableView("Nothing left behind", systemImage: "checkmark.circle",
-                                   description: Text("Every repository is committed, pushed and merged."))
+                                   description: Text(all.contains { !$0.keptBranches.isEmpty }
+                                       ? "Every repository is committed and pushed. The branches left are ones you keep on purpose."
+                                       : "Every repository is committed, pushed and merged."))
                 .frame(maxWidth: .infinity, minHeight: 320)
         } else {
             let maxWeight = max(1, rows.map { $0.weight(now: now) }.max() ?? 1)
@@ -398,7 +401,7 @@ struct WeightInfo: View {
                 .padding(.vertical, 4)
             Text("Size is the number of files for uncommitted work and stashes, and the number of commits for the rest. A merged branch counts as one.")
                 .foregroundStyle(.secondary)
-            Text("A branch you keep on purpose weighs nothing until it gets a new commit. Its stashes and uncommitted files still count.")
+            Text("A branch you keep on purpose weighs nothing while it stays at the commit you kept. Its stashes and uncommitted files still count.")
                 .foregroundStyle(.secondary)
             scale("Age", WeightScale.ages)
             scale("Risk", WeightScale.risks)

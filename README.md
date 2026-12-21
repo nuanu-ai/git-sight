@@ -25,7 +25,7 @@ git-sight asks for you. Point it at the folder with your repositories and it sho
 
 Work that exists only on this machine gets a verdict by age: **In progress** for the first three days, **Abandoned** after that (a stash after one day), **Forgotten** after a month. A pushed branch that never got merged ages slower: two weeks in progress, abandoned after that, forgotten after two months. Leftovers lose nothing, so they are only ever **Clutter**.
 
-Some branches you keep on purpose, as a record of something you tried. git can't tell them from the ones an agent dropped, so git-sight asks once: select the branch and click **Keep**. A kept branch stops counting as unmerged or as a leftover until it gets a new commit. Its stashes and uncommitted files still count, and a branch with commits only on this Mac can't be kept.
+Some branches you keep on purpose, as a record of something you tried. git can't tell them from the ones an agent dropped, so git-sight asks once: select the branch and click **Keep**. A kept branch stops counting as unmerged or as a leftover while it stays at the commit you kept; a new commit or a reset to another commit ends that. Its stashes and uncommitted files still count, and a branch with commits only on this Mac can't be kept.
 
 Repositories are sorted by weight: size × age × risk. Size is files for uncommitted work and stashes (untracked files included), commits for unpushed and unmerged work, and one for a leftover. Age grows on a log scale: a week counts almost three times as much as today, three months about six times. Work on the server counts for less than work only on this Mac, and leftovers for less still. A branch you keep weighs nothing.
 
@@ -36,7 +36,7 @@ Repositories are sorted by weight: size × age × risk. Size is files for uncomm
 - **The graph.** All branches, remote branches, tags and worktrees, drawn the way VS Code draws it. Uncommitted files and stashes get rows of their own above the commit they sit on. Commits the server lacks sit on an orange band.
 - **Live.** An FSEvents watcher rereads only the repository that changed. Edits, commits and stashes show up within a second, and repositories touched in the last 15 minutes move up under "Live now".
 - **Files and diffs.** Click a row in the graph and its files open under it. Click a file and its diff opens below.
-- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do. It always asks the agent to wait for your go-ahead before deleting anything, and leaves out branches you keep.
+- **A task for your agent.** One button copies a self-contained request: what was found, where, and what to do. It always asks the agent to wait for your go-ahead before deleting anything. A branch you keep is left out, or, when it still holds other work, named as one the agent must not delete.
 - **Readable.** ⌘+ and ⌘− scale all text, the graph included.
 
 ## Read-only, and it means it
