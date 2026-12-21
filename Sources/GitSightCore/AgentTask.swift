@@ -173,7 +173,8 @@ public enum AgentTask {
         }
         let linked = place.worktree.flatMap { $0.isMain ? nil : $0 }
         if linked != nil { lines.append(ignoredFiles) }
-        let commands = (linked == nil ? [] : ["`git worktree remove`"]) + ["`git branch -d`", "`git stash drop`"]
+        // A kept branch stays: its task offers no command that deletes it.
+        let commands = (linked == nil ? [] : ["`git worktree remove`"]) + (place.isKept ? [] : ["`git branch -d`"]) + ["`git stash drop`"]
         lines.append("Find out what this is and what is worth keeping. Commit and push what's needed. For what can go, list the commands (\(commands.joined(separator: ", "))) and wait for me to confirm before running them. Don't use -D or --force.")
         lines += [movedNote, dataNote]
         return lines.joined(separator: "\n")
