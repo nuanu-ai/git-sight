@@ -585,7 +585,7 @@ private struct CopyButton: View {
         Button {
             model.copy(text(), id: id)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Image(systemName: copied ? "checkmark" : "doc.on.clipboard")
                     .frame(width: 16)
                 if !compact { Text("Copy task") }
@@ -611,7 +611,7 @@ private struct KeepButton: View {
         Button {
             model.toggleKeep(place, in: repository)
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Image(systemName: kept ? "bookmark.fill" : "bookmark")
                     .frame(width: 16)
                 if !compact { Text("Keep") }
@@ -775,9 +775,13 @@ private struct SelectionHeader: View {
                     .foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(place.pieces.enumerated()), id: \.offset) { _, piece in
-                        FactButton(model: model, repository: repository, place: place, piece: piece)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(place.pieces.enumerated()), id: \.offset) { _, piece in
+                            FactButton(model: model, repository: repository, place: place, piece: piece)
+                        }
                     }
+                    // The facts' hover background reaches past the text, so they sit out by its inset; this line has none.
+                    .padding(.leading, -6)
                     if place.isKept {
                         HStack(spacing: 8) {
                             Image(systemName: "bookmark.fill")
@@ -786,12 +790,10 @@ private struct SelectionHeader: View {
                             Text(WorkText.kept(place, repository: repository))
                         }
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
                         .padding(.vertical, 2)
                         .frame(minHeight: 24)
                     }
                 }
-                .padding(.leading, -6)
             }
             if let worktree = place.worktree {
                 HStack(spacing: 4) {
@@ -832,10 +834,15 @@ private struct SelectionHeader: View {
 
     private func actions(compact: Bool) -> some View {
         HStack(spacing: 8) {
-            if !place.pieces.isEmpty {
+            // Keeping the only work takes "Copy task" away. It keeps its room, hidden, so the layout chosen for the
+            // pane, and with it Keep's size, does not change under the pointer.
+            if !place.pieces.isEmpty || place.canKeep {
                 CopyButton(model: model, id: place.id, help: "Copy a task for an agent to sort out only this", compact: compact) {
                     model.task(for: place) ?? ""
                 }
+                .opacity(place.pieces.isEmpty ? 0 : 1)
+                .allowsHitTesting(!place.pieces.isEmpty)
+                .accessibilityHidden(place.pieces.isEmpty)
             }
             // Last, so it stays under the pointer when keeping takes "Copy task" away.
             if place.canKeep {
