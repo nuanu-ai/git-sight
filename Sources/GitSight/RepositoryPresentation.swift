@@ -223,7 +223,7 @@ enum WorkText {
         case .stash:
             return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.files(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
-            let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing else is in the worktree, so it and the branch can go"
+            let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing in the worktree is uncommitted, though it may hold ignored files"
             // git keeps no date of the merge; the branch's last commit is what is known.
             return "Merged into \(repository.base), last commit \(RepositoryText.ago(piece.date, now: now)). \(rest)"
         }

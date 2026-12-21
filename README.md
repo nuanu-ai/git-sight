@@ -23,7 +23,7 @@ git-sight asks for you. Point it at the folder with your repositories and it sho
 | **Unmerged branches** | pushed, but never made it into the default branch; squash merges count as merged |
 | **Leftovers** | merged branches and the agent worktrees still holding them |
 
-Work that exists only on this machine gets a verdict by age: **In progress** for the first three days, **Abandoned** after that (a stash after one day), **Forgotten** after a month. A pushed branch that never got merged ages slower: two weeks in progress, abandoned after that, forgotten after two months. Leftovers lose nothing, so they are only ever **Clutter**.
+Work that exists only on this machine gets a verdict by age: **In progress** for the first three days, **Abandoned** after that (a stash after one day), **Forgotten** after a month. A pushed branch that never got merged ages slower: two weeks in progress, abandoned after that, forgotten after two months. Leftovers hold no commits the server lacks, so they are only ever **Clutter**. A leftover's worktree can still hold ignored files, such as a `.env`, and every task asks the agent to list those before removing it.
 
 Some branches you keep on purpose, as a record of something you tried. git can't tell them from the ones an agent dropped, so git-sight asks once: select the branch and click **Keep**. A kept branch stops counting as unmerged or as a leftover while it stays at the commit you kept; a new commit or a reset to another commit ends that. Its stashes and uncommitted files still count, and a branch with commits only on this Mac can't be kept.
 

@@ -139,14 +139,17 @@ public enum AgentTask {
                     lines.append("- " + (stash.text.map { "The stash \(literal($0))" } ?? "An unnamed stash") + " with \(RepositoryText.files(piece.amount)), from \(RepositoryText.ago(piece.date, now: now)). Its commit is \(stash.hash); `git stash show -p --include-untracked \(stash.hash)` shows it.")
                 }
             case .leftover:
-                lines.append("- The branch is already merged into \(literal(repository.base))" + (place.worktree == nil ? "." : ", and the worktree holds nothing else."))
+                lines.append("- The branch is already merged into \(literal(repository.base))" + (place.worktree == nil ? "." : ", and the worktree has nothing uncommitted."))
                 lines.append("  " + squashNote)
             }
         }
         if place.isKept {
             lines.append("- I keep this branch on purpose. Leave it where it is and don't delete it, even if it looks done.")
         }
-        lines.append("Find out what this is and what is worth keeping. Commit and push what's needed. For what can go, list the commands (`git worktree remove`, `git branch -d`, `git stash drop`) and wait for me to confirm before running them. Don't use -D or --force.")
+        let linked = place.worktree.flatMap { $0.isMain ? nil : $0 }
+        if let linked { lines.append(ignoredFiles(in: linked)) }
+        let commands = (linked == nil ? [] : ["`git worktree remove`"]) + ["`git branch -d`", "`git stash drop`"]
+        lines.append("Find out what this is and what is worth keeping. Commit and push what's needed. For what can go, list the commands (\(commands.joined(separator: ", "))) and wait for me to confirm before running them. Don't use -D or --force.")
         lines.append(dataNote)
         return lines.joined(separator: "\n")
     }
@@ -159,10 +162,16 @@ public enum AgentTask {
             let idle = place.lead(now: now).map { "; idle for \(RepositoryText.age($0.date, now: now))" } ?? ""
             let kept = place.isKept ? " (I keep this branch on purpose, don't delete it)" : ""
             lines.append("- \(name(place))\(kept): " + place.pieces.map { brief($0, repository: repository) }.joined(separator: ", ") + idle)
+            if let worktree = place.worktree, !worktree.isMain { lines.append(ignoredFiles(in: worktree)) }
         }
         lines.append("Go through it in this order and show me a plan first: what to keep, what to merge, what can go. Don't delete anything until I confirm.")
         lines.append(dataNote)
         return lines.joined(separator: "\n")
+    }
+
+    /// git worktree remove deletes ignored files without --force, and git calls a worktree that holds only those clean.
+    private static func ignoredFiles(in worktree: WorktreeSnapshot) -> String {
+        "  `git worktree remove` deletes ignored files too, so first list what git does not track there with `git -C \(literal(worktree.path.path)) status --short --ignored`, and name those files to me."
     }
 
     /// git reads a squash-merged branch as unmerged: its own commits never reached the base.
@@ -174,8 +183,9 @@ public enum AgentTask {
         var lines = ["Merged branches left behind in \(RepositoryText.counted(found.count, "repository", "repositories")):"]
         for (repository, places) in found {
             lines += ["", "In \(literal(repository.path.path)), merged into \(literal(repository.base)):"]
-            lines += places.map { place in
-                "- branch \(literal(place.branchLabel))" + (place.worktree.map { ", checked out in the worktree \(literal($0.path.path))" } ?? "")
+            for place in places {
+                lines.append("- branch \(literal(place.branchLabel))" + (place.worktree.map { ", checked out in the worktree \(literal($0.path.path))" } ?? ""))
+                if let worktree = place.worktree { lines.append(ignoredFiles(in: worktree)) }
             }
         }
         lines += [
