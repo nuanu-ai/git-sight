@@ -155,6 +155,7 @@ enum RepositoryInspectorIntegrationTests {
             ("a dropped watcher stops reporting", RepositoryWatcherIntegrationTests.testDroppedWatcherStopsReporting),
             ("stashes know their branch and commit", WorkPlaceIntegrationTests.testStashesKnowTheirBranchAndCommit),
             ("work is listed where it sits", WorkPlaceIntegrationTests.testWorkIsListedWhereItSits),
+            ("commits on a detached HEAD are their worktree's work", WorkPlaceIntegrationTests.testCommitsOnADetachedHeadAreTheirWorktreesWork),
             ("a stash is as big as its files", WorkPlaceIntegrationTests.testStashIsAsBigAsItsFiles),
             ("stashes with any names are read", WorkPlaceIntegrationTests.testStashesWithAnyNamesAreRead),
             ("messages are read as written whatever the encoding", WorkPlaceIntegrationTests.testMessagesAreReadAsWrittenWhateverTheEncoding),

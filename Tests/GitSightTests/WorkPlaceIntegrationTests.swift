@@ -102,6 +102,30 @@ enum WorkPlaceIntegrationTests {
         try expectEqual(snapshot.places.last?.branch, nil, "a deleted branch has no branch left")
     }
 
+    /// Commits made on a detached HEAD in a worktree, held by no branch, are that worktree's work, and the list
+    /// names what it is on: a detached HEAD, while stashes made on no branch are on no branch.
+    static func testCommitsOnADetachedHeadAreTheirWorktreesWork() throws {
+        let fixture = try makeRepository()
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let repositoryURL = fixture.repository
+        let reviewURL = fixture.root.appendingPathComponent("review")
+        try runGit(in: repositoryURL, ["worktree", "add", "--detach", reviewURL.path, "main"])
+        try write("fix.txt", in: reviewURL)
+        try runGit(in: reviewURL, ["add", "fix.txt"])
+        try runGit(in: reviewURL, ["commit", "-m", "Add fix.txt"])
+        try runGit(in: repositoryURL, ["checkout", "--detach"])
+        try write("tracked.txt", "aside\n", in: repositoryURL)
+        try runGit(in: repositoryURL, ["stash", "push"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(
+            snapshot.places.map { place in "\(place.branchLabel): " + place.pieces.map { "\($0.kind) \($0.amount)" }.joined(separator: ", ") },
+            ["main: ", "detached HEAD: detached 1", "no branch: stash 1"],
+            "the commit on the detached HEAD is the review worktree's work"
+        )
+    }
+
     /// A stash is as big as the files it holds, untracked ones a `git stash -u` saved included:
     /// the same files its row in the graph lists, none for a stash of a staged edit undone in the worktree.
     static func testStashIsAsBigAsItsFiles() throws {
