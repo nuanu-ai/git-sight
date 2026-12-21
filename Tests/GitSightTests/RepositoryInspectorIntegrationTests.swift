@@ -225,5 +225,6 @@ enum RepositoryInspectorIntegrationTests {
 
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         try expectEqual(snapshot.dirtyFileCount, 3, "untracked files are counted individually inside new directories")
+        try expectEqual(snapshot.worktrees.map(\.head), [nil], "a branch with no commits yet is at no commit")
     }
 }
