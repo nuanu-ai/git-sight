@@ -94,8 +94,9 @@ public enum AgentTask {
         return quoted + "\""
     }
 
-    /// Before the last line of every task: the repositories may have moved on since the copy.
-    private static let movedNote = "Each branch is named with the commit it was at when I copied this. Before running anything, check that each one still is, and that each worktree is still on its branch. If not, stop and tell me."
+    /// Before the last line of every task: the repositories may have moved on since the copy, and again while the
+    /// owner reads the plan.
+    private static let movedNote = "Each branch is named with the commit it was at when I copied this. Check that each one still is, and that each worktree is still on its branch at that commit, before you show me anything and again right before each command runs, after I confirm. If not, stop and tell me: don't remove a worktree that moved, and don't delete a branch that did."
 
     /// The last line of every task: what the quoted values are and where commands run. No command in a task holds a
     /// value from a repository: pasted into a shell, `$USER`, `$(…)` and backticks in it would expand.
