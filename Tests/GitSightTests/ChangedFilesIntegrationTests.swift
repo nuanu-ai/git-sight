@@ -52,6 +52,7 @@ enum ChangedFilesIntegrationTests {
         try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
         try "before\n".write(to: repositoryURL.appendingPathComponent("modified.txt"), atomically: true, encoding: .utf8)
         try "delete\n".write(to: repositoryURL.appendingPathComponent("deleted.txt"), atomically: true, encoding: .utf8)
+        try "rename\n".write(to: repositoryURL.appendingPathComponent("a-old.txt"), atomically: true, encoding: .utf8)
         try runGit(in: repositoryURL, ["add", "."])
         try runGit(in: repositoryURL, ["commit", "-m", "Initial"])
 
@@ -60,18 +61,19 @@ enum ChangedFilesIntegrationTests {
         try "new\n".write(to: notesURL.appendingPathComponent("draft.md"), atomically: true, encoding: .utf8)
         try "after\n".write(to: repositoryURL.appendingPathComponent("modified.txt"), atomically: true, encoding: .utf8)
         try fileManager.removeItem(at: repositoryURL.appendingPathComponent("deleted.txt"))
+        try runGit(in: repositoryURL, ["mv", "a-old.txt", "b-new.txt"])
 
         let inspector = RepositoryInspector()
         try expectEqual(
             Set(try inspector.uncommittedFiles(in: repositoryURL).map { "\($0.status)|\($0.path)" }),
-            Set(["D|deleted.txt", "M|modified.txt", "?|notes/draft.md"]),
-            "uncommitted files are listed one by one with what happened to them"
+            Set(["R|b-new.txt", "D|deleted.txt", "M|modified.txt", "?|notes/draft.md"]),
+            "uncommitted files are listed one by one with what happened to them, a renamed one once, under its new name"
         )
 
         try runGit(in: repositoryURL, ["stash", "push", "--include-untracked", "-m", "parked"])
         try expectEqual(
             Set(try inspector.stashFiles(in: repositoryURL, stash: "stash@{0}").map { "\($0.status)|\($0.path)" }),
-            Set(["D|deleted.txt", "M|modified.txt", "A|notes/draft.md"]),
+            Set(["D|a-old.txt", "A|b-new.txt", "D|deleted.txt", "M|modified.txt", "A|notes/draft.md"]),
             "a stash lists the tracked and untracked files it holds"
         )
     }
