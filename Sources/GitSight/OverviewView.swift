@@ -185,16 +185,18 @@ private struct OverviewTotals: View {
                 HStack(spacing: 4) {
                     // The total starts where the title does: past the icon when there is one, else at the column edge.
                     if columns.showsIcons { Color.clear.frame(width: 20, height: 1) }
-                    if value > 0, column == .leftovers {
+                    // The task leaves out leftovers that hold other work, so the button counts what it lists.
+                    let listed = column == .leftovers ? repositories.reduce(0) { $0 + $1.leftovers.count } : 0
+                    if value > 0, listed > 0 {
                         // Where the column is too narrow for the word, the word goes and the button stays.
                         ViewThatFits(in: .horizontal) {
                             HStack(spacing: 4) {
                                 total(value, column)
-                                LeftoversTaskButton(model: model, repositories: repositories, count: value)
+                                LeftoversTaskButton(model: model, repositories: repositories, count: listed)
                             }
                             HStack(spacing: 4) {
                                 Text(value.formatted()).fontWeight(.semibold)
-                                LeftoversTaskButton(model: model, repositories: repositories, count: value)
+                                LeftoversTaskButton(model: model, repositories: repositories, count: listed)
                             }
                         }
                     } else if value > 0 {

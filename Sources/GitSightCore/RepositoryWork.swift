@@ -171,9 +171,10 @@ extension RepositorySnapshot {
     /// Whether any place still shows a piece of work. Kept work is not one; a stash with no files is.
     public var hasFindings: Bool { places.contains { !$0.pieces.isEmpty } }
 
-    /// The places whose branch is merged and left behind, which the Leftovers column counts: past the cleanup lag,
-    /// not kept, not in use. A linked worktree that holds such a branch is its place.
-    public var leftovers: [WorkPlace] { places.filter { $0.pieces.contains { $0.kind == .leftover } } }
+    /// The places whose whole work is a branch merged and left behind: past the cleanup lag, not kept, not in use,
+    /// holding no stash or anything else, which is left for the place's own task. A linked worktree that holds
+    /// such a branch is its place.
+    public var leftovers: [WorkPlace] { places.filter { $0.pieces.map(\.kind) == [.leftover] } }
 }
 
 /// A branch the owner keeps on purpose, as it was when they marked it. The app stores marks; no repository does.
