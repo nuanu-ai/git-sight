@@ -784,18 +784,17 @@ private struct SelectionHeader: View {
                 titleRow(compact: true, folder: true)
                 titleRow(compact: true, folder: false)
             }
+            .padding(.horizontal, 8)
             if place.pieces.isEmpty && !place.isKept {
                 Text(WorkText.clean(place))
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 8)
             } else {
+                // The facts' hover background reaches past the text by their inset, so every line here has that inset.
                 VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        ForEach(Array(place.pieces.enumerated()), id: \.offset) { _, piece in
-                            FactButton(model: model, repository: repository, place: place, piece: piece)
-                        }
+                    ForEach(Array(place.pieces.enumerated()), id: \.offset) { _, piece in
+                        FactButton(model: model, repository: repository, place: place, piece: piece)
                     }
-                    // The facts' hover background reaches past the text, so they sit out by its inset; this line has none.
-                    .padding(.leading, -6)
                     if place.isKept {
                         HStack(spacing: 8) {
                             Image(systemName: "bookmark.fill")
@@ -804,6 +803,7 @@ private struct SelectionHeader: View {
                             Text(WorkText.kept(place, repository: repository))
                         }
                         .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 2)
                         .frame(minHeight: 24)
                     }
@@ -831,9 +831,10 @@ private struct SelectionHeader: View {
                 .buttonStyle(.borderless)
                 .textRole(.secondary)
                 .foregroundStyle(.secondary)
+                .padding(.horizontal, 8)
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 8)
         .padding(.vertical, 12)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -870,7 +871,7 @@ private struct SelectionHeader: View {
     private func what(folder: Bool) -> some View {
         let color = RepositoryGraph.laneColors[0]
         if place.isDeletedBranch, let stash = place.pieces.first?.stash {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Image(systemName: "tray")
                     .foregroundStyle(.secondary)
                 let count = place.pieces.count { $0.kind == .stash }
@@ -880,7 +881,7 @@ private struct SelectionHeader: View {
             }
             .textRole(.title)
         } else {
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 if folder, let worktree = place.worktree {
                     LabelPill(label: .folder(worktree.path.lastPathComponent), color: color, role: .primary)
                 }
@@ -931,7 +932,7 @@ private struct FactButton: View {
                         .multilineTextAlignment(.leading)
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .frame(minHeight: 24)
             .background(RoundedRectangle(cornerRadius: 6).fill(isHovered ? Color.primary.opacity(0.06) : .clear))

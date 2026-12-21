@@ -38,11 +38,15 @@ struct OverviewView: View {
             let maxValue = Dictionary(uniqueKeysWithValues: WorkColumn.allCases.map { column in
                 (column, max(1, model.repositories.map { $0.column(column).value }.max() ?? 1))
             })
+            // A column's total is its widest number, so its rows' counts take its width and end where it ends.
+            let totals = Dictionary(uniqueKeysWithValues: WorkColumn.allCases.map { column in
+                (column, all.reduce(0) { $0 + $1.column(column).value })
+            })
             VStack(alignment: .leading, spacing: 0) {
                 OverviewHeader(model: model, columns: columns)
                 OverviewTotals(model: model, repositories: all, columns: columns, now: now)
                 ForEach(rows, id: \.path) { repository in
-                    OverviewRow(model: model, repository: repository, columns: columns, now: now, maxWeight: maxWeight, maxValue: maxValue) { column in
+                    OverviewRow(model: model, repository: repository, columns: columns, now: now, maxWeight: maxWeight, maxValue: maxValue, totals: totals) { column in
                         model.open(repository, column: column)
                     }
                 }
@@ -182,19 +186,19 @@ private struct OverviewTotals: View {
                 .frame(width: columns.weight, alignment: .leading)
             ForEach(WorkColumn.allCases) { column in
                 let value = repositories.reduce(0) { $0 + $1.column(column).value }
-                HStack(spacing: 4) {
-                    // The total starts where the title does: past the icon when there is one, else at the column edge.
-                    if columns.showsIcons { Color.clear.frame(width: 20, height: 1) }
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    // The total's count sits past the rows' bubbles and ends where their counts end.
+                    Color.clear.frame(width: 24, height: 1)
                     // The task leaves out leftovers that hold other work, so the button counts what it lists.
                     let listed = column == .leftovers ? repositories.reduce(0) { $0 + $1.leftovers.count } : 0
                     if value > 0, listed > 0 {
                         // Where the column is too narrow for the word, the word goes and the button stays.
                         ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 total(value, column)
                                 LeftoversTaskButton(model: model, repositories: repositories, count: listed)
                             }
-                            HStack(spacing: 4) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text(value.formatted()).fontWeight(.semibold)
                                 LeftoversTaskButton(model: model, repositories: repositories, count: listed)
                             }
@@ -236,7 +240,8 @@ private struct LeftoversTaskButton: View {
         Button {
             model.copy(AgentTask.leftovers(in: repositories), id: Self.id)
         } label: {
-            Image(systemName: copied ? "checkmark" : "doc.on.clipboard")
+            // As text, so the icon sits on the total's baseline.
+            Text(Image(systemName: copied ? "checkmark" : "doc.on.clipboard"))
                 .frame(width: 16)
                 .contentShape(Rectangle())
         }
@@ -257,6 +262,7 @@ private struct OverviewRow: View {
     let now: Date
     let maxWeight: Double
     let maxValue: [WorkColumn: Int]
+    let totals: [WorkColumn: Int]
     let open: (WorkColumn?) -> Void
 
     var body: some View {
@@ -334,10 +340,14 @@ private struct OverviewRow: View {
                 HStack(spacing: 4) {
                     Bubble(verdict: verdict, diameter: 7 + 15 * log1p(Double(value)) / log1p(largest))
                         .frame(width: 24, height: 24)
-                    Text(value.formatted())
-                        .monospacedDigit()
-                        .fontWeight(verdict == .forgotten ? .semibold : .regular)
-                        .foregroundStyle(verdict.textColor)
+                    // As wide as the column's total, so the column's counts share their trailing edge.
+                    ZStack(alignment: .trailing) {
+                        Text((totals[column] ?? value).formatted()).fontWeight(.semibold).hidden()
+                        Text(value.formatted())
+                            .fontWeight(verdict == .forgotten ? .semibold : .regular)
+                            .foregroundStyle(verdict.textColor)
+                    }
+                    .monospacedDigit()
                 }
                 .contentShape(Rectangle())
             }
