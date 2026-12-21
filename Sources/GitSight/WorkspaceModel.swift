@@ -292,7 +292,7 @@ final class WorkspaceModel {
             // A detached HEAD moves on and a stash goes; the line follows them.
             selectedLine = line(of: place, row: selectedRow)
         } else {
-            let place = Self.defaultPlace(in: repository)
+            let place = defaultPlace(in: repository)
             selectedPlaceID = place?.id
             // The graph followed the place that is gone.
             selectedLine = nil
@@ -423,14 +423,23 @@ final class WorkspaceModel {
                 return
             }
         }
-        if let place = Self.defaultPlace(in: repository) { select(place) }
+        if let place = defaultPlace(in: repository) { select(place) }
     }
 
     /// The heaviest place, or the main worktree when nothing is at risk.
-    private static func defaultPlace(in repository: RepositorySnapshot) -> WorkPlace? {
+    /// Of the places the filter shows, if any.
+    private func defaultPlace(in repository: RepositorySnapshot) -> WorkPlace? {
         let now = Date()
-        return repository.places.filter { !$0.pieces.isEmpty }.max { $0.weight(now: now) < $1.weight(now: now) }
-            ?? repository.places.first
+        let shown = repository.places.filter { shows($0, in: repository) }
+        let places = shown.isEmpty ? repository.places : shown
+        return places.filter { !$0.pieces.isEmpty }.max { $0.weight(now: now) < $1.weight(now: now) } ?? places.first
+    }
+
+    /// Whether the filter leaves the place in the list: by the repository's name, the branch's or the worktree's.
+    func shows(_ place: WorkPlace, in repository: RepositorySnapshot) -> Bool {
+        filter.isEmpty || repository.name.localizedCaseInsensitiveContains(filter)
+            || (place.branchName ?? "").localizedCaseInsensitiveContains(filter)
+            || (place.worktree?.name ?? "").localizedCaseInsensitiveContains(filter)
     }
 
     /// The row a place with nothing but stashes has in the list: its first stash. Other places have their own.

@@ -75,7 +75,7 @@ private struct PlaceList: View {
                     if !sections.branches.isEmpty {
                         section("Branches without a worktree", systemImage: "arrow.triangle.branch", count: sections.branches.count) {
                             ForEach(Group.allCases, id: \.self) { group in
-                                subgroup(group, places: sections.branches.filter { self.group(of: $0) == group }, now: now)
+                                subgroup(group, places: sections.branches.filter { self.group(of: $0) == group }, sections: sections, now: now)
                             }
                         }
                     }
@@ -103,11 +103,6 @@ private struct PlaceList: View {
             // Keep moves the selected branch between groups without changing the selection, so its group is watched too.
             .onChange(of: [model.selectedListID ?? "", model.selectedPlace.map { "\(group(of: $0))" } ?? ""], initial: true) { _, _ in
                 guard let id = model.selectedListID else { return }
-                // A selected branch is never hidden in a folded group.
-                if let place = model.selectedPlace, id == place.id, sections.branches.contains(where: { $0.id == place.id }) {
-                    if group(of: place) == .leftover { showsLeftovers = true }
-                    if group(of: place) == .kept { showsKept = true }
-                }
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id) }
             }
         }
@@ -134,18 +129,14 @@ private struct PlaceList: View {
             return left.isMainWorktree && !right.isMainWorktree
         }
         var sections = Sections()
-        let places = repository.places.filter { place in
-            model.filter.isEmpty || repository.name.localizedCaseInsensitiveContains(model.filter)
-                || (place.branchName ?? "").localizedCaseInsensitiveContains(model.filter)
-                || (place.worktree?.name ?? "").localizedCaseInsensitiveContains(model.filter)
-        }
+        let places = repository.places.filter { model.shows($0, in: repository) }
         sections.worktrees = places.filter { $0.worktree != nil }.sorted(by: heaviest)
         sections.branches = places.filter { $0.worktree == nil && $0.branch != nil && !$0.isOnlyStashes }.sorted(by: heaviest)
         sections.stashes = places.flatMap { place in place.pieces.filter { $0.kind == .stash }.map { (place, $0) } }
             .sorted { $0.piece.weight(now: now) > $1.piece.weight(now: now) }
         let shownPlaces = sections.worktrees
             + Group.allCases.flatMap { group in
-                isFolded(group) ? [] : sections.branches.filter { self.group(of: $0) == group }
+                isOpen(group, branches: sections.branches) ? sections.branches.filter { self.group(of: $0) == group } : []
             }
         sections.order = shownPlaces.map { ($0, nil) } + sections.stashes.map { ($0.place, $0.piece) }
         return sections
@@ -159,8 +150,18 @@ private struct PlaceList: View {
         return place.isKept ? .kept : .leftover
     }
 
-    private func isFolded(_ group: Group) -> Bool {
-        group == .leftover && !showsLeftovers || group == .kept && !showsKept
+    /// The two last groups are open when the owner opened them, or while they hold the selected row: a selected
+    /// branch is never hidden, whatever moved it there (Keep, a rescan, a filter cleared).
+    private func isOpen(_ group: Group, branches: [WorkPlace]) -> Bool {
+        switch group {
+        case .local, .unmerged: true
+        case .leftover: showsLeftovers || holdsSelection(group, branches: branches)
+        case .kept: showsKept || holdsSelection(group, branches: branches)
+        }
+    }
+
+    private func holdsSelection(_ group: Group, branches: [WorkPlace]) -> Bool {
+        branches.contains { $0.id == model.selectedListID && self.group(of: $0) == group }
     }
 
     /// Branches with nothing to do that the list leaves out.
@@ -260,7 +261,7 @@ private struct PlaceList: View {
     }
 
     @ViewBuilder
-    private func subgroup(_ group: Group, places: [WorkPlace], now: Date) -> some View {
+    private func subgroup(_ group: Group, places: [WorkPlace], sections: Sections, now: Date) -> some View {
         if !places.isEmpty {
             switch group {
             case .local:
@@ -268,11 +269,11 @@ private struct PlaceList: View {
             case .unmerged:
                 subtitle("not merged into \(repository.base)")
             case .leftover:
-                fold("merged, safe to remove · \(places.count)", shown: $showsLeftovers)
+                fold(group, "merged, safe to remove · \(places.count)", shown: $showsLeftovers, sections: sections)
             case .kept:
-                fold("kept on purpose · \(places.count)", shown: $showsKept)
+                fold(group, "kept on purpose · \(places.count)", shown: $showsKept, sections: sections)
             }
-            if !isFolded(group) {
+            if isOpen(group, branches: sections.branches) {
                 ForEach(places, id: \.id) { place in
                     PlaceRow(model: model, repository: repository, place: place, now: now)
                 }
@@ -280,14 +281,25 @@ private struct PlaceList: View {
         }
     }
 
-    private func fold(_ title: String, shown: Binding<Bool>) -> some View {
-        Button {
-            withAnimation(.snappy(duration: 0.2)) { shown.wrappedValue.toggle() }
+    private func fold(_ group: Group, _ title: String, shown: Binding<Bool>, sections: Sections) -> some View {
+        let open = isOpen(group, branches: sections.branches)
+        return Button {
+            // Folding away the selected branch moves the selection to the row above the group, or the first row after it.
+            if open, holdsSelection(group, branches: sections.branches) {
+                let inGroup = { (row: (place: WorkPlace, piece: WorkPiece?)) in
+                    row.piece == nil && row.place.worktree == nil && self.group(of: row.place) == group
+                }
+                let start = sections.order.firstIndex(where: inGroup) ?? 0
+                if let row = sections.order[..<start].last ?? sections.order[start...].first(where: { !inGroup($0) }) {
+                    model.select(row.place, piece: row.piece)
+                }
+            }
+            withAnimation(.snappy(duration: 0.2)) { shown.wrappedValue = !open }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.right")
                     .imageScale(.small)
-                    .rotationEffect(.degrees(shown.wrappedValue ? 90 : 0))
+                    .rotationEffect(.degrees(open ? 90 : 0))
                 Text(title)
             }
             .contentShape(Rectangle())
@@ -297,7 +309,7 @@ private struct PlaceList: View {
         .foregroundStyle(.secondary)
         .frame(minHeight: 24)
         .padding(.leading, 40)
-        .accessibilityValue(shown.wrappedValue ? "shown" : "hidden")
+        .accessibilityValue(open ? "shown" : "hidden")
     }
 
     private func subtitle(_ text: String) -> some View {
