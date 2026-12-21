@@ -170,10 +170,18 @@ final class WorkspaceModel {
         panel.allowsMultipleSelection = false
         panel.directoryURL = rootURL ?? FileManager.default.homeDirectoryForCurrentUser
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        useRoot(url)
+    }
+
+    /// Scans `url` from now on. Rereads still pending from another folder are dropped, so nothing outside the new
+    /// scan is read or loses its marks.
+    func useRoot(_ url: URL) {
         UserDefaults.standard.set(url.path, forKey: Self.rootKey)
         if url != rootURL {
             rootURL = url
             watcher = nil
+            changedPaths = []
+            changeTask?.cancel()
             repositories = []
             showOverview()
             lastScanDate = nil
@@ -337,7 +345,8 @@ final class WorkspaceModel {
 
     /// Rereads only the repositories that changed, once a burst of writes has settled.
     private func repositoriesChanged(_ paths: Set<URL>) {
-        changedPaths.formUnion(paths)
+        // A dropped watcher's last report may still arrive, about a folder no longer scanned.
+        changedPaths.formUnion(paths.filter { path in repositories.contains { $0.path == path } })
         guard changeTask == nil else { return }
         changeTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
