@@ -178,6 +178,7 @@ enum RepositoryInspectorIntegrationTests {
             ("a place's task says what it holds", AgentTaskIntegrationTests.testAPlaceTaskSaysWhatItHolds),
             ("a task says how old the work is", AgentTaskIntegrationTests.testATaskSaysHowOldTheWorkIs),
             ("the server's default branch is never a leftover", UnfinishedWorkIntegrationTests.testTheServersDefaultBranchIsNeverALeftover),
+            ("without a base nothing is merged", UnfinishedWorkIntegrationTests.testWithoutABaseNothingIsMerged),
             ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole)
         ] {
             await run(name: name, test, failures: &failures)

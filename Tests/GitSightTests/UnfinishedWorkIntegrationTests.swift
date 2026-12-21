@@ -798,6 +798,32 @@ enum UnfinishedWorkIntegrationTests {
         }
     }
 
+    /// A server whose default branch is neither main nor master, with no HEAD recorded, gives no base. Then nothing
+    /// is merged or left behind: no branch is listed as work and no task offers to delete one.
+    static func testWithoutABaseNothingIsMerged() throws {
+        let rootURL = scratchURL()
+        let originURL = rootURL.appendingPathComponent("origin.git")
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let old = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-40 * 86_400))
+        try runGit(in: rootURL, ["init", "--bare", "-b", "trunk", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "trunk"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try "start\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "readme.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Start"], environment: ["GIT_AUTHOR_DATE": old, "GIT_COMMITTER_DATE": old])
+        try runGit(in: repositoryURL, ["branch", "feature"])
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "trunk", "feature"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(snapshot.baseBranch, nil, "the server records no default and has no main")
+        try expectEqual(snapshot.places.flatMap(\.pieces).map(\.kind), [], "feature, level with trunk for 40 days, is not called merged")
+        try expectEqual(AgentTask.leftovers(in: [snapshot]).contains("feature"), false, "and no task offers to delete it")
+    }
+
     private static func scratchURL() -> URL {
         URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
