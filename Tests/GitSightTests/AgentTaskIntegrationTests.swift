@@ -220,6 +220,32 @@ enum AgentTaskIntegrationTests {
         try expectEqual(try require(entry("done"), "done is listed") < heading, true, "done is listed before it")
     }
 
+    /// The repository's task gives each place one line, the place with most at stake first, and puts each warning
+    /// on the lines under the place it is about: ignored files that `git worktree remove` deletes under a linked
+    /// worktree only, and the check that the base still has the changes under a look-alike merge only.
+    static func testTheRepositoryTaskPutsEachNoteUnderItsPlace() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeLeftovers(in: rootURL, dirtyFiles: 31)
+        let task = AgentTask.repository(try RepositoryInspector().inspect(repositoryAt: repositoryURL))
+
+        var entries: [(line: String, notes: [String])] = []
+        for line in task.components(separatedBy: "\n") {
+            if line.hasPrefix("- ") { entries.append((line, [])) } else if line.hasPrefix("  "), !entries.isEmpty { entries[entries.count - 1].notes.append(line) }
+        }
+        let read = entries.map { entry in
+            let name = ["main", "tree", "done", "tuned"].first { entry.line.contains("branch \(AgentTask.literal($0)) at") } ?? entry.line
+            return "\(name): " + entry.notes.map { note in
+                note.contains("`git worktree remove`") ? "list ignored files" : note.contains("still has its changes") ? "check the base" : note
+            }.joined(separator: ", ")
+        }
+        try expectEqual(read.first, "main: ", "31 uncommitted files lead the task over branches merged and left behind")
+        try expectEqual(
+            read.sorted(), ["done: ", "main: ", "tree: list ignored files", "tuned: check the base"],
+            "each warning sits under the one place it is about"
+        )
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {
@@ -260,6 +286,30 @@ enum AgentTaskIntegrationTests {
         try "\(file)\n".write(to: directoryURL.appendingPathComponent(file), atomically: true, encoding: .utf8)
         try runGit(in: directoryURL, ["add", file])
         try runGit(in: directoryURL, ["commit", "-m", "Add \(file)"], environment: ["GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date])
+    }
+
+    /// A repository whose main worktree holds `dirtyFiles` new files, with three branches merged and left behind
+    /// long ago: "tree" checked out in a linked worktree, "done" checked out nowhere, and "tuned", whose change
+    /// main made and then reverted, so it only looks squash-merged.
+    private static func makeLeftovers(in rootURL: URL, dirtyFiles: Int) throws -> URL {
+        let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
+        func change(_ text: String, on branch: String) throws {
+            try runGit(in: repositoryURL, ["checkout", branch])
+            try text.write(to: repositoryURL.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", "config.txt"])
+            try runGit(in: repositoryURL, ["commit", "-m", "\(branch): \(text)"], environment: ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"])
+        }
+        try change("limit=1\n", on: "main")
+        for branch in ["tree", "done", "tuned"] { try runGit(in: repositoryURL, ["branch", branch]) }
+        try change("limit=2\n", on: "tuned")
+        try change("limit=2\n", on: "main")
+        try change("limit=1\n", on: "main")
+        try runGit(in: repositoryURL, ["push", "origin", "main", "tree", "done", "tuned"])
+        try runGit(in: repositoryURL, ["worktree", "add", rootURL.appendingPathComponent("tree").path, "tree"])
+        for number in 1...dirtyFiles {
+            try "draft\n".write(to: repositoryURL.appendingPathComponent(String(format: "draft-%02d.txt", number)), atomically: true, encoding: .utf8)
+        }
+        return repositoryURL
     }
 
     /// A repository at `repositoryURL` with a server beside it, its main pushed, its history 40 days old.
