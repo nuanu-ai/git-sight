@@ -246,6 +246,22 @@ enum AgentTaskIntegrationTests {
         )
     }
 
+    /// Every task leaves each deletion to the owner: a place's task has the agent list the commands and wait,
+    /// never forcing anything; the repository's task asks for a plan first.
+    static func testEveryTaskWaitsForConfirmation() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeLeftovers(in: rootURL, dirtyFiles: 1)
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        for place in snapshot.places {
+            let task = AgentTask.place(place, in: snapshot)
+            try expectEqual(task.contains("wait for me to confirm before running them"), true, "the task for \(place.branchLabel) waits for the owner")
+            try expectEqual(task.contains("Don't use -D or --force"), true, "the task for \(place.branchLabel) forces nothing")
+        }
+        let whole = AgentTask.repository(snapshot)
+        try expectEqual(whole.contains("show me a plan first") && whole.contains("Don't delete anything until I confirm"), true, "the repository's task asks for a plan first")
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {

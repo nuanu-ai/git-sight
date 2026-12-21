@@ -172,6 +172,7 @@ enum RepositoryInspectorIntegrationTests {
             ("a task names the commit each branch was at", AgentTaskIntegrationTests.testATaskNamesTheCommitEachBranchWasAt),
             ("a look-alike merge is never called certain", AgentTaskIntegrationTests.testALookAlikeMergeIsNeverCalledCertain),
             ("the repository's task puts each note under its place", AgentTaskIntegrationTests.testTheRepositoryTaskPutsEachNoteUnderItsPlace),
+            ("every task waits for confirmation", AgentTaskIntegrationTests.testEveryTaskWaitsForConfirmation),
             ("the server's default branch is never a leftover", UnfinishedWorkIntegrationTests.testTheServersDefaultBranchIsNeverALeftover),
             ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole)
         ] {
