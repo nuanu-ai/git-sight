@@ -254,6 +254,36 @@ enum UnfinishedWorkIntegrationTests {
         try expectEqual(snapshot.leftoverBranches.map(\.name), ["held"], "only the branch in an idle worktree is left behind")
     }
 
+    /// git prints each worktree's path as it is, newlines and all. A worktree whose folder has a newline in its name
+    /// is read whole: its uncommitted edit counts, and its branch, in use, is not a leftover.
+    static func testAWorktreeWithANewlineInItsNameIsReadWhole() throws {
+        let rootURL = scratchURL()
+        let originURL = rootURL.appendingPathComponent("origin.git")
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        let treeURL = rootURL.appendingPathComponent("held\ntree")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let old = ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"]
+        try runGit(in: rootURL, ["init", "--bare", "-b", "main", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try "start\n".write(to: repositoryURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "readme.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Start"], environment: old)
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "main"])
+        try runGit(in: repositoryURL, ["worktree", "add", "-b", "held", treeURL.path])
+        try "edited\n".write(to: treeURL.appendingPathComponent("readme.txt"), atomically: true, encoding: .utf8)
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(
+            snapshot.places.map { "\($0.worktree?.path.lastPathComponent ?? "-") \($0.branchName ?? "-"):" + $0.pieces.map { " \($0.kind)" }.joined() },
+            ["repository main:", "held\ntree held: uncommitted"],
+            "the worktree is read at its whole path, with its edit, and its branch is in use"
+        )
+    }
+
     /// The leftovers are what one task can clear across repositories: each merged branch past the cleanup lag,
     /// squash-merged ones included, with the linked worktree that holds one. A kept branch, one merged just now,
     /// an unmerged one and a merged one that still holds a stash are not among them.

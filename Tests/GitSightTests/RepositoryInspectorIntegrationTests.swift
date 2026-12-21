@@ -170,7 +170,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a stash's task shows what was staged", AgentTaskIntegrationTests.testAStashTaskShowsWhatWasStaged),
             ("a task names the commit each branch was at", AgentTaskIntegrationTests.testATaskNamesTheCommitEachBranchWasAt),
             ("a look-alike merge is never called certain", AgentTaskIntegrationTests.testALookAlikeMergeIsNeverCalledCertain),
-            ("the server's default branch is never a leftover", UnfinishedWorkIntegrationTests.testTheServersDefaultBranchIsNeverALeftover)
+            ("the server's default branch is never a leftover", UnfinishedWorkIntegrationTests.testTheServersDefaultBranchIsNeverALeftover),
+            ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole)
         ] {
             await run(name: name, test, failures: &failures)
         }
