@@ -105,11 +105,13 @@ private struct PlaceList: View {
                 guard let id = model.selectedListID else { return }
                 withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(id) }
             }
-            // A group shown open for the selection is remembered as opened, so a click on a row below it does not
-            // fold it and move that row from under the pointer. Its chevron still folds it: that moves the selection out first.
+            // A group shown open for the selection stays open in this repository for the session, so a click on a row
+            // below it does not fold it and move that row from under the pointer. Its chevron still folds it.
             .onChange(of: Group.allCases.filter { holdsSelection($0, branches: sections.branches) }, initial: true) { _, held in
-                if held.contains(.leftover) { showsLeftovers = true }
-                if held.contains(.kept) { showsKept = true }
+                let names = Set(held.map { "\($0)" })
+                if !names.isSubset(of: model.groupsOpenedForSelection[repository.path] ?? []) {
+                    model.groupsOpenedForSelection[repository.path, default: []].formUnion(names)
+                }
             }
         }
         .focusable()
@@ -157,13 +159,14 @@ private struct PlaceList: View {
         return place.isKept ? .kept : .leftover
     }
 
-    /// The two last groups are open when the owner opened them, or while they hold the selected row: a selected
+    /// The two last groups are open when the owner opened them, or once they held the selected row: a selected
     /// branch is never hidden, whatever moved it there (Keep, a rescan, a filter cleared).
     private func isOpen(_ group: Group, branches: [WorkPlace]) -> Bool {
+        let shown = model.groupsOpenedForSelection[repository.path]?.contains("\(group)") == true || holdsSelection(group, branches: branches)
         switch group {
-        case .local, .unmerged: true
-        case .leftover: showsLeftovers || holdsSelection(group, branches: branches)
-        case .kept: showsKept || holdsSelection(group, branches: branches)
+        case .local, .unmerged: return true
+        case .leftover: return showsLeftovers || shown
+        case .kept: return showsKept || shown
         }
     }
 
@@ -301,7 +304,10 @@ private struct PlaceList: View {
                     model.select(row.place, piece: row.piece)
                 }
             }
-            withAnimation(.snappy(duration: 0.2)) { shown.wrappedValue = !open }
+            withAnimation(.snappy(duration: 0.2)) {
+                shown.wrappedValue = !open
+                if open { model.groupsOpenedForSelection[repository.path]?.remove("\(group)") }
+            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "chevron.right")

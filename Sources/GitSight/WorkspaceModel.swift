@@ -49,6 +49,9 @@ final class WorkspaceModel {
     private(set) var selectedPath: URL?
     /// The worktree or branch selected in the repository's list.
     private(set) var selectedPlaceID: String?
+    /// The folded groups of each repository's list that opened to show the selection, by name, for this session.
+    /// They stay open when the selection leaves; the stored preference changes only through a group's chevron.
+    var groupsOpenedForSelection: [URL: Set<String>] = [:]
     /// The branches the owner keeps on purpose, as they were when marked.
     private(set) var marks = UserDefaults.standard.data(forKey: WorkspaceModel.marksKey).map(KeptBranch.stored) ?? []
 
