@@ -81,7 +81,8 @@ enum KeptBranchIntegrationTests {
     }
 
     /// A mark keeps only the branch's unmerged or merged work: uncommitted files in its worktree, stashes made on it
-    /// and commits only on this Mac go on counting, and a branch with such commits keeps nothing.
+    /// and commits only on this Mac go on counting, and a branch with such commits keeps nothing. The task for that
+    /// other work never offers to delete the kept branch.
     static func testKeepingHidesNothingElse() throws {
         let fixture = try makeRepository()
         defer { try? FileManager.default.removeItem(at: fixture.root) }
@@ -113,6 +114,10 @@ enum KeptBranchIntegrationTests {
         )
         try expectEqual(kept.severity, .critical, "commits only on this Mac left for 40 days are forgotten, marked or not")
         try expectEqual(kept.lead(now: now)?.kind, .unpushed, "and they lead")
+        try expectEqual(
+            kept.places.first { $0.branchName == "tried" }.map { AgentTask.place($0, in: kept).contains("git branch -d") }, false,
+            "the kept branch's own task, for its other work, never offers to delete it"
+        )
     }
 
     /// A place is kept when its branch is, whether or not the mark sets any work aside: a merged branch inside the
