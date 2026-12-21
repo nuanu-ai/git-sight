@@ -760,10 +760,10 @@ enum UnfinishedWorkIntegrationTests {
         try runGit(in: repositoryURL, ["init", "-b", "main"])
         try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
         try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
-        func commit(_ name: String) throws {
+        func commit(_ name: String, old: Bool = false) throws {
             try "\(name)\n".write(to: repositoryURL.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
             try runGit(in: repositoryURL, ["add", "\(name).txt"])
-            try runGit(in: repositoryURL, ["commit", "-m", name])
+            try runGit(in: repositoryURL, ["commit", "-m", name], environment: old ? ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"] : [:])
         }
         try commit("start")
         try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
@@ -777,7 +777,7 @@ enum UnfinishedWorkIntegrationTests {
         try commit("feature")
         try runGit(in: repositoryURL, ["push", "-u", "origin", "feature"])
         try runGit(in: repositoryURL, ["switch", "-c", "hotfix", "main"])
-        try commit("hotfix")
+        try commit("hotfix", old: true)
         try runGit(in: repositoryURL, ["push", "-u", "origin", "hotfix"])
         try runGit(in: repositoryURL, ["switch", "main"])
         try runGit(in: repositoryURL, ["merge", "--no-ff", "hotfix", "-m", "Merge hotfix"])
@@ -788,6 +788,14 @@ enum UnfinishedWorkIntegrationTests {
         try expectEqual(snapshot.baseBranch, "develop", "features land in develop")
         try expectEqual(snapshot.branches.first { $0.name == "hotfix" }?.unmergedCommits, 0, "a hotfix in main is done")
         try expectEqual(snapshot.unfinishedBranches.map(\.name), ["feature"], "main is the release line, not work")
+        // The old hotfix is in main alone, which is not the server's default: no task may call main that.
+        guard let hotfix = snapshot.leftovers.first(where: { $0.branchName == "hotfix" }) else {
+            throw TestFailure(description: "the old hotfix is a leftover: not found")
+        }
+        for (what, task) in [("its task", AgentTask.place(hotfix, in: snapshot)), ("the repository's task", AgentTask.repository(snapshot)),
+                             ("the leftovers task", AgentTask.leftovers(in: [snapshot]))] {
+            try expectEqual(task.contains("default branch"), false, "\(what) does not call main the default branch")
+        }
     }
 
     private static func scratchURL() -> URL {
