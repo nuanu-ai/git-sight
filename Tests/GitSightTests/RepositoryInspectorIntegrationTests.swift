@@ -179,6 +179,7 @@ enum RepositoryInspectorIntegrationTests {
             ("a task says how old the work is", AgentTaskIntegrationTests.testATaskSaysHowOldTheWorkIs),
             ("the server's default branch is never a leftover", UnfinishedWorkIntegrationTests.testTheServersDefaultBranchIsNeverALeftover),
             ("a branch from a merged side branch is merged only with its changes", UnfinishedWorkIntegrationTests.testABranchFromAMergedSideBranchIsMergedOnlyWithItsChanges),
+            ("a long history still finds a squashed branch", UnfinishedWorkIntegrationTests.testALongHistoryStillFindsASquashedBranch),
             ("without a base nothing is merged", UnfinishedWorkIntegrationTests.testWithoutABaseNothingIsMerged),
             ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole)
         ] {

@@ -845,6 +845,57 @@ enum UnfinishedWorkIntegrationTests {
         )
     }
 
+    /// A base that has moved on by thousands of commits since a branch left it is read branch by branch. There too a
+    /// squashed branch main edited again looks merged, and one main never got stays open.
+    static func testALongHistoryStillFindsASquashedBranch() throws {
+        let rootURL = scratchURL()
+        let originURL = rootURL.appendingPathComponent("origin.git")
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        func commit(_ name: String, _ text: String) throws {
+            try text.write(to: repositoryURL.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", name])
+            try runGit(in: repositoryURL, ["commit", "-m", "\(name): \(text)"])
+        }
+        try runGit(in: rootURL, ["init", "--bare", "-b", "main", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try commit("readme.txt", "start\n")
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        for branch in ["squashed", "open"] {
+            try runGit(in: repositoryURL, ["checkout", "-b", branch, "main"])
+            try commit("\(branch).txt", "first\n")
+        }
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["merge", "--squash", "squashed"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Squash squashed"])
+        try commit("squashed.txt", "first\nsecond\n")
+        // 5001 more commits on main, as a busy repository makes in a year.
+        let stream = rootURL.appendingPathComponent("busy.stream")
+        try (0...5000).map { number in
+            "commit refs/heads/main\ncommitter Test User <test@example.com> \(1_600_000_000 + number) +0000\ndata 4\nbusy\n" + (number == 0 ? "from refs/heads/main^0\n" : "") + "\n"
+        }.joined().write(to: stream, atomically: true, encoding: .utf8)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        process.arguments = ["fast-import", "--quiet"]
+        process.currentDirectoryURL = repositoryURL
+        process.standardInput = try FileHandle(forReadingFrom: stream)
+        try process.run()
+        process.waitUntilExit()
+        try expectEqual(process.terminationStatus, 0, "the busy history is written")
+        try runGit(in: repositoryURL, ["reset", "--hard", "-q"])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "main", "squashed", "open"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(
+            ["squashed", "open"].map { name in snapshot.branches.first { $0.name == name }.map { "\($0.unmergedCommits) \($0.merged.map { "\($0)" } ?? "-")" } },
+            ["0 sameChanges", "1 -"],
+            "the squashed branch looks merged though main edited it since; the open one stays open"
+        )
+    }
+
     /// A server whose default branch is neither main nor master, with no HEAD recorded, gives no base. Then nothing
     /// is merged or left behind: no branch is listed as work and no task offers to delete one.
     static func testWithoutABaseNothingIsMerged() throws {
