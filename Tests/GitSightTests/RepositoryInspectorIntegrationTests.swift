@@ -129,6 +129,7 @@ enum RepositoryInspectorIntegrationTests {
             ("fresh leftovers give no age", UnfinishedWorkIntegrationTests.testFreshLeftoversGiveNoAge),
             ("partial clones fetch nothing", UnfinishedWorkIntegrationTests.testPartialClonesFetchNothing),
             ("branches in use are not leftovers", UnfinishedWorkIntegrationTests.testBranchesInUseAreNotLeftovers),
+            ("leftovers are the merged branches that can go", UnfinishedWorkIntegrationTests.testLeftoversAreTheMergedBranchesThatCanGo),
             ("merge is read again when the base moves", UnfinishedWorkIntegrationTests.testMergeIsReadAgainWhenTheBaseMoves),
             ("a clone deepened later is read again", UnfinishedWorkIntegrationTests.testDeepenedCloneIsReadAgain),
             ("a branch naming no commit leaves the rest readable", UnfinishedWorkIntegrationTests.testBranchNamingNoCommitLeavesTheRestReadable),

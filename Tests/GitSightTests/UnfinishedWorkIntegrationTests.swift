@@ -254,6 +254,56 @@ enum UnfinishedWorkIntegrationTests {
         try expectEqual(snapshot.leftoverBranches.map(\.name), ["held"], "only the branch in an idle worktree is left behind")
     }
 
+    /// The leftovers are what one task can clear across repositories: each merged branch past the cleanup lag,
+    /// squash-merged ones included, with the linked worktree that holds one. A kept branch, one merged just now
+    /// and an unmerged one are not among them.
+    static func testLeftoversAreTheMergedBranchesThatCanGo() throws {
+        let rootURL = scratchURL()
+        let originURL = rootURL.appendingPathComponent("origin.git")
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        func commit(_ name: String, _ text: String, days: Int) throws {
+            let date = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-Double(days) * 86_400))
+            try text.write(to: repositoryURL.appendingPathComponent(name), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", name])
+            try runGit(in: repositoryURL, ["commit", "-m", name], environment: ["GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date])
+        }
+        try runGit(in: rootURL, ["init", "--bare", "-b", "main", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try commit("readme.txt", "start\n", days: 40)
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "main"])
+        for (branch, days) in [("merged", 30), ("kept", 30), ("held", 30), ("squashed", 30), ("open", 30), ("fresh", 0)] {
+            try runGit(in: repositoryURL, ["checkout", "-b", branch, "main"])
+            try commit("\(branch).txt", "first\n", days: days)
+            try commit("\(branch).txt", "first\nsecond\n", days: days)
+            try runGit(in: repositoryURL, ["push", "-u", "origin", branch])
+            try runGit(in: repositoryURL, ["checkout", "main"])
+            switch branch {
+            case "open": break
+            case "squashed":
+                try runGit(in: repositoryURL, ["merge", "--squash", branch])
+                try runGit(in: repositoryURL, ["commit", "-m", "Squash \(branch)"])
+            default:
+                try runGit(in: repositoryURL, ["merge", "--no-ff", branch, "-m", "Merge \(branch)"])
+            }
+        }
+        try runGit(in: repositoryURL, ["push", "origin", "main"])
+        try runGit(in: repositoryURL, ["worktree", "add", rootURL.appendingPathComponent("held-tree").path, "held"])
+        let tip = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "refs/heads/kept"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+            .keeping([KeptBranch(repository: repositoryURL, branch: "kept", tip: tip)])
+        try expectEqual(
+            snapshot.leftovers.map { "\($0.worktree?.path.lastPathComponent ?? "-") \($0.branchName ?? "-")" },
+            ["held-tree held", "- merged", "- squashed"],
+            "the merged branches that can go, the one a worktree holds with it"
+        )
+    }
+
     /// A branch read once as unmerged is read again when the base takes it in: the answer for a branch
     /// stands only while neither it nor the base moves.
     static func testMergeIsReadAgainWhenTheBaseMoves() throws {
