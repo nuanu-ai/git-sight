@@ -132,7 +132,7 @@ enum RepositoryScannerIntegrationTests {
 
         var updates: [RepositoryScanProgress] = []
         let result = try await RepositoryScanner().scan(under: rootURL) { updates.append($0) }
-        try expectEqual(result.repositories.count, count, "every repository is inspected")
+        try expectEqual(result.repositories.map(\.path.path), (0..<count).map { rootURL.appendingPathComponent("repository-\($0)").path }.sorted(), "every repository is inspected and listed by path")
         try expectEqual(updates.last?.processedRepositories, count, "progress counts every inspected repository")
         try expectEqual(updates.last?.fractionCompleted, 1, "progress finishes")
     }
