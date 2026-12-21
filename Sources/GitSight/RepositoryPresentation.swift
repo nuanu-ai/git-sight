@@ -223,9 +223,10 @@ enum WorkText {
         case .stash:
             return "\(piece.stash?.title ?? "Stash"), \(RepositoryText.stashSize(piece.amount)), \(RepositoryText.ago(piece.date, now: now))"
         case .leftover:
-            let rest = place.worktree == nil ? "The branch can be deleted" : "Nothing in the worktree is uncommitted, though it may hold ignored files"
+            let rest = place.branch?.merged == .sameChanges ? "Check that \(repository.base) still has its changes before deleting it"
+                : place.worktree == nil ? "The branch can be deleted" : "Nothing in the worktree is uncommitted, though it may hold ignored files"
             // git keeps no date of the merge; the branch's last commit is what is known.
-            return "Merged into \(repository.base), last commit \(RepositoryText.ago(piece.date, now: now)). \(rest)"
+            return "\(merged(place, base: repository.base)), last commit \(RepositoryText.ago(piece.date, now: now)). \(rest)"
         }
     }
 
@@ -233,8 +234,17 @@ enum WorkText {
     static func kept(_ place: WorkPlace, repository: RepositorySnapshot, now: Date = Date()) -> String {
         guard let piece = place.kept else { return "Kept on purpose" }
         return piece.kind == .leftover
-            ? "Kept on purpose, merged into \(repository.base), last commit \(RepositoryText.ago(piece.date, now: now))"
+            ? "Kept on purpose. \(merged(place, base: repository.base)), last commit \(RepositoryText.ago(piece.date, now: now))"
             : "Kept on purpose, with \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
+    }
+
+    /// What is known of a merged branch: in the base, in the default branch only, or only the same changes.
+    private static func merged(_ place: WorkPlace, base: String) -> String {
+        switch place.branch?.merged {
+        case .inDefaultBranch(let name)?: return "Merged into \(name), not yet into \(base)"
+        case .sameChanges?: return "Looks squash-merged into \(base)"
+        default: return "Merged into \(base)"
+        }
     }
 
     static func clean(_ place: WorkPlace) -> String {

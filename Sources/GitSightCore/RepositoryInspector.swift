@@ -619,11 +619,20 @@ public struct RepositoryInspector {
             let fields = records[index]
             let ref = fields[0]
             var unmerged = 0
-            if let base, checked[index], !landed.contains(ref) {
-                unmerged = try ahead.map { $0[ref] ?? 0 }
+            var merged: BranchSnapshot.Merged?
+            if let base, checked[index] {
+                // Commits the base lacks; a branch the default branch took has none left to merge either way.
+                let lacking = try ahead.map { $0[ref] ?? 0 }
                     ?? (notMerged.contains(ref) ? Self.count(git.output(in: repositoryURL, ["rev-list", "--count", ref, "--not", base.ref, "--"])) : 0)
+                if lacking == 0 {
+                    merged = .inBase
+                } else if landed.contains(ref), let first = lines.first {
+                    merged = .inDefaultBranch(first.name)
+                } else {
+                    unmerged = lacking
+                }
             }
-            return (fields: fields, name: String(ref.dropFirst("refs/heads/".count)), unpushed: unpushedCounts[index], isBase: isBase[index], unmerged: unmerged)
+            return (fields: fields, name: String(ref.dropFirst("refs/heads/".count)), unpushed: unpushedCounts[index], isBase: isBase[index], unmerged: unmerged, merged: merged)
         }
         let merges = try base.map { base in
             try self.merges(of: counted.filter { $0.unmerged > 0 }.map { (ref: $0.fields[0], commit: $0.fields[1]) }, into: base, in: repositoryURL)
@@ -642,7 +651,8 @@ public struct RepositoryInspector {
                 isBase: branch.isBase,
                 unmergedCommits: merges[fields[0]] == .squashed ? 0 : branch.unmerged,
                 isUnrelated: merges[fields[0]] == .unrelated,
-                tip: fields[1]
+                tip: fields[1],
+                merged: merges[fields[0]] == .squashed ? .sameChanges : branch.merged
             )
         }, base)
     }
