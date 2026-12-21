@@ -16,7 +16,7 @@ public struct RepositoryInspector {
             || !git.output(in: repositoryURL, ["remote"]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let (branches, base) = try branches(
             refs.branches, in: repositoryURL, hasRemote: hasRemote,
-            checkedOut: Set(worktreeEntries.compactMap(\.branch)), lines: refs.lines
+            checkedOut: Set(worktreeEntries.compactMap(\.branch)), lines: refs.lines, serverDefault: refs.serverDefault
         )
         let worktrees = try worktrees(worktreeEntries, in: repositoryURL, branches: branches, mainFilters: config.filtersOff)
         // A bare repository has no worktree of its own; its HEAD still names a branch.
@@ -510,7 +510,7 @@ public struct RepositoryInspector {
     /// Local branches, the branch work is merged into, whether there is a stash, and the branch HEAD names,
     /// from one for-each-ref. Each branch reads: name, commit, symref, HEAD mark, upstream, date, track,
     /// upstream's full name.
-    private func refs(in repositoryURL: URL) throws -> (branches: [[String]], lines: [Base], hasStash: Bool, head: (name: String, commit: String)?) {
+    private func refs(in repositoryURL: URL) throws -> (branches: [[String]], lines: [Base], hasStash: Bool, head: (name: String, commit: String)?, serverDefault: String?) {
         // Of remote branches only those a base can be: a repository may hold thousands.
         let remoteRefs = ["upstream", "origin"].flatMap { remote in
             (["HEAD", "main", "master"] + Self.integrationNames).map { "refs/remotes/\(remote)/\($0)" }
@@ -548,7 +548,11 @@ public struct RepositoryInspector {
         }
         let branches = records.filter { $0[0].hasPrefix("refs/heads/") }
         let head = branches.first { $0[3] == "*" }.map { (name: String($0[0].dropFirst("refs/heads/".count)), commit: $0[1]) }
-        return (branches, lines, listed["refs/stash"] != nil, head)
+        // The branch the server's HEAD names, by its name on the server.
+        let serverDefault = ["upstream", "origin"].lazy.compactMap { remote in
+            listed["refs/remotes/\(remote)/HEAD"].flatMap { $0[2].hasPrefix("refs/remotes/\(remote)/") ? String($0[2].dropFirst("refs/remotes/\(remote)/".count)) : nil }
+        }.first
+        return (branches, lines, listed["refs/stash"] != nil, head, serverDefault)
     }
 
     private static let integrationNames = ["develop", "dev", "staging"]
@@ -584,7 +588,7 @@ public struct RepositoryInspector {
     }
 
     private func branches(
-        _ records: [[String]], in repositoryURL: URL, hasRemote: Bool, checkedOut: Set<String>, lines: [Base]
+        _ records: [[String]], in repositoryURL: URL, hasRemote: Bool, checkedOut: Set<String>, lines: [Base], serverDefault: String?
     ) throws -> (branches: [BranchSnapshot], base: Base?) {
         // A branch level with or behind its upstream on a remote has no commits only here.
         let synced = records.map { $0[7].hasPrefix("refs/remotes/") && $0[6] != "[gone]" && !$0[6].contains("ahead") }
@@ -598,7 +602,10 @@ public struct RepositoryInspector {
         let base = try self.base(of: lines, voters: voters, in: repositoryURL)
         // The local branch of the base's name is the base itself, and the default branch's is the release line.
         // Not every branch tracking them is: one started from origin/main tracks origin/main too.
-        let isBase = records.map { fields in [lines.first, base].contains { $0.map { fields[0] == "refs/heads/\($0.name)" } ?? false } }
+        // The local branch of the server's default is the repository's own line too, whichever line is the base.
+        let isBase = records.map { fields in
+            [lines.first?.name, base?.name, serverDefault].contains { $0.map { fields[0] == "refs/heads/\($0)" } ?? false }
+        }
         // Work on no remote is counted as such; only work the server has is checked against the base.
         let checked = records.indices.map { !isBase[$0] && unpushedCounts[$0] == 0 }
         let candidates = checked.contains(true) ? base : nil

@@ -64,7 +64,8 @@ public struct BranchSnapshot: Equatable {
     public let unpushedCommits: Int
     /// The upstream was deleted on the server, usually after its pull request was merged.
     public let upstreamGone: Bool
-    /// The branch work is merged into: the server's default branch, or the local main without a server.
+    /// The branch work is merged into, the server's default branch or the local main without a server; or the
+    /// local branch of another of the repository's own lines, the release line or the server's default.
     public let isBase: Bool
     /// Commits the base does not have, counted for branches whose commits are all on a remote; zero for the
     /// rest. A branch squash-merged into the base counts as merged: zero.
