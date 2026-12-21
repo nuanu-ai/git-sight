@@ -290,6 +290,31 @@ enum AgentTaskIntegrationTests {
         try expectEqual(few.contains("more"), false, "and claims no more")
     }
 
+    /// The tasks say how old the work is, as a person would: in the largest whole unit, singular for one, "just
+    /// now" within the first minute.
+    static func testATaskSaysHowOldTheWorkIs() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
+        let date = try require(ISO8601DateFormatter().date(from: "2020-06-15T12:00:00Z"), "the commit's date")
+        try "unpushed\n".write(to: repositoryURL.appendingPathComponent("unpushed.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "unpushed.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Unpushed"], environment: ["GIT_AUTHOR_DATE": "2020-06-15T12:00:00Z", "GIT_COMMITTER_DATE": "2020-06-15T12:00:00Z"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let main = try require(snapshot.places.first { $0.branchName == "main" }, "main is a place")
+        let hour = 3_600.0, day = 86_400.0
+        let ages = try [30, 90, hour, 2 * hour, 3 * day, 14 * day, 61 * day, 1_100 * day].map { (later: TimeInterval) in
+            let task = AgentTask.place(main, in: snapshot, now: date.addingTimeInterval(later))
+            let line = try require(task.components(separatedBy: "\n").first { $0.contains("the latest from ") }, "the task dates the commit")
+            return String(line[try require(line.range(of: "the latest from "), "the date").upperBound...].dropLast())
+        }
+        try expectEqual(
+            ages, ["just now", "1 min ago", "1 hour ago", "2 hours ago", "3 days ago", "2 weeks ago", "2 months ago", "3 years ago"],
+            "the commit's age after half a minute, a minute and a half, an hour, two hours, three days, two weeks, two months and three years"
+        )
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {

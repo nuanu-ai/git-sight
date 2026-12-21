@@ -174,6 +174,7 @@ enum RepositoryInspectorIntegrationTests {
             ("the repository's task puts each note under its place", AgentTaskIntegrationTests.testTheRepositoryTaskPutsEachNoteUnderItsPlace),
             ("every task waits for confirmation", AgentTaskIntegrationTests.testEveryTaskWaitsForConfirmation),
             ("a place's task says what it holds", AgentTaskIntegrationTests.testAPlaceTaskSaysWhatItHolds),
+            ("a task says how old the work is", AgentTaskIntegrationTests.testATaskSaysHowOldTheWorkIs),
             ("the server's default branch is never a leftover", UnfinishedWorkIntegrationTests.testTheServersDefaultBranchIsNeverALeftover),
             ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole)
         ] {
