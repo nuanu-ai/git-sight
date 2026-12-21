@@ -798,6 +798,53 @@ enum UnfinishedWorkIntegrationTests {
         }
     }
 
+    /// Branches started from a side branch that main merged in later did not leave main's own line. Such a branch
+    /// looks merged when main has its changes: squashed in and edited since, or a change taken back that main never
+    /// kept. One whose change main never got stays open.
+    static func testABranchFromAMergedSideBranchIsMergedOnlyWithItsChanges() throws {
+        let rootURL = scratchURL()
+        let originURL = rootURL.appendingPathComponent("origin.git")
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        func commit(_ changes: [String: String], _ message: String) throws {
+            for (name, text) in changes {
+                try text.write(to: repositoryURL.appendingPathComponent(name), atomically: true, encoding: .utf8)
+                try runGit(in: repositoryURL, ["add", name])
+            }
+            try runGit(in: repositoryURL, ["commit", "-m", message])
+        }
+        try runGit(in: rootURL, ["init", "--bare", "-b", "main", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try commit(["config.txt": "a\n", "parser.txt": "x\n", "kernel.txt": "k\n"], "Start")
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "main"])
+        try runGit(in: repositoryURL, ["checkout", "-b", "side"])
+        try commit(["kernel.txt": "k2\n", "config.txt": "s\n"], "Side work")
+        for (branch, changes) in [("reworked", ["parser.txt": "y\n"]), ("followup", ["extra.txt": "h\n"]), ("undo", ["config.txt": "a\n"])] {
+            try runGit(in: repositoryURL, ["checkout", "-b", branch, "side"])
+            try commit(changes, branch)
+        }
+        // The side branch takes back its config change too before main merges it.
+        try runGit(in: repositoryURL, ["checkout", "side"])
+        try commit(["config.txt": "a\n"], "Take the config change back")
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["merge", "--no-ff", "side", "-m", "Merge side"])
+        try runGit(in: repositoryURL, ["merge", "--squash", "reworked"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Squash reworked"])
+        try commit(["parser.txt": "z\n"], "Edit the parser again")
+        try runGit(in: repositoryURL, ["push", "origin", "main", "side", "reworked", "followup", "undo"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(
+            ["reworked", "undo", "followup"].map { name in snapshot.branches.first { $0.name == name }.map { "\($0.unmergedCommits) \($0.merged.map { "\($0)" } ?? "-")" } },
+            ["0 sameChanges", "0 sameChanges", "1 -"],
+            "squashed in and edited since, or taken back as main has it, a branch looks merged; one main never got stays open"
+        )
+    }
+
     /// A server whose default branch is neither main nor master, with no HEAD recorded, gives no base. Then nothing
     /// is merged or left behind: no branch is listed as work and no task offers to delete one.
     static func testWithoutABaseNothingIsMerged() throws {
