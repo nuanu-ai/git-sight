@@ -73,6 +73,19 @@ public struct BranchSnapshot: Equatable {
     public let isUnrelated: Bool
     /// The full hash of the commit the branch is at.
     public let tip: String?
+    /// How a branch with nothing left to merge is known to be done; nil while it has unmerged commits, for the
+    /// base, and for a branch with commits only on this Mac, which is never checked.
+    public let merged: Merged?
+
+    public enum Merged: Equatable {
+        /// Every commit of it is in the base.
+        case inBase
+        /// Every commit of it is in the named default branch, which the base has not taken in yet.
+        case inDefaultBranch(String)
+        /// Its commits are not in the base, but the base's history has the same changes to its files: a squash
+        /// merge, as far as git-sight can tell. The same change made on the base alone, and reverted since, reads the same.
+        case sameChanges
+    }
 
     public init(
         name: String,
@@ -86,7 +99,8 @@ public struct BranchSnapshot: Equatable {
         isBase: Bool = false,
         unmergedCommits: Int = 0,
         isUnrelated: Bool = false,
-        tip: String? = nil
+        tip: String? = nil,
+        merged: Merged? = nil
     ) {
         self.name = name
         self.upstream = upstream
@@ -100,6 +114,7 @@ public struct BranchSnapshot: Equatable {
         self.unmergedCommits = unmergedCommits
         self.isUnrelated = isUnrelated
         self.tip = tip
+        self.merged = merged
     }
 }
 

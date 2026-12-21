@@ -142,6 +142,42 @@ enum AgentTaskIntegrationTests {
         }
     }
 
+    /// A squash merge is recognized by the base's history having the branch's changes, not its commits. A branch
+    /// whose change the base made on its own and then reverted reads the same. Such a branch is never called merged
+    /// for certain: its tasks say it looks squash-merged and have the agent check the base still has the changes.
+    static func testALookAlikeMergeIsNeverCalledCertain() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
+        func change(_ text: String, on branch: String) throws {
+            try runGit(in: repositoryURL, ["checkout", branch])
+            try text.write(to: repositoryURL.appendingPathComponent("config.txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", "config.txt"])
+            try runGit(in: repositoryURL, ["commit", "-m", "\(branch): \(text)"], environment: ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"])
+        }
+        try change("limit=1\n", on: "main")
+        try runGit(in: repositoryURL, ["branch", "done"])
+        try runGit(in: repositoryURL, ["branch", "tuned"])
+        try change("limit=2\n", on: "tuned")
+        try change("limit=2\n", on: "main")
+        try change("limit=1\n", on: "main")
+        try runGit(in: repositoryURL, ["push", "origin", "main", "done", "tuned"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let tuned = try require(snapshot.leftovers.first { $0.branchName == "tuned" }, "main had tuned's change once, so it reads as a leftover")
+        try expectEqual(tuned.branch?.merged, .sameChanges, "as one with the same changes, not the same commits")
+        let done = try require(snapshot.leftovers.first { $0.branchName == "done" }, "done is a leftover")
+        let place = AgentTask.place(tuned, in: snapshot)
+        try expectEqual(place.contains("looks squash-merged") && !place.contains("already merged"), true, "its task says it looks squash-merged")
+        try expectEqual(place.contains("still has"), true, "and has the agent check the base still has the changes")
+        try expectEqual(AgentTask.place(done, in: snapshot).contains("looks squash-merged"), false, "a branch main holds is merged for certain")
+        let all = AgentTask.leftovers(in: [snapshot]).components(separatedBy: "\n")
+        let heading = try require(all.firstIndex { $0.contains("look squash-merged") }, "the leftovers task has a list of look-alikes")
+        let entry = { (name: String) in all.firstIndex { $0.hasPrefix("- branch \(AgentTask.literal(name))") } }
+        try expectEqual(try require(entry("tuned"), "tuned is listed") > heading, true, "tuned is listed after it")
+        try expectEqual(try require(entry("done"), "done is listed") < heading, true, "done is listed before it")
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {

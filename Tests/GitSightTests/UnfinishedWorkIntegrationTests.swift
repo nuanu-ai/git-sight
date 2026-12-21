@@ -306,6 +306,10 @@ enum UnfinishedWorkIntegrationTests {
             ["held-tree held", "- merged", "- squashed"],
             "the merged branches that can go, the one a worktree holds with it, and none that holds other work"
         )
+        try expectEqual(
+            snapshot.leftovers.map(\.branch?.merged), [.inBase, .inBase, .sameChanges],
+            "a branch whose commits main has is merged for certain; the squashed one only has its changes in main"
+        )
     }
 
     /// A branch read once as unmerged is read again when the base takes it in: the answer for a branch
@@ -681,6 +685,7 @@ enum UnfinishedWorkIntegrationTests {
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         try expectEqual(snapshot.baseBranch, "develop", "features land in develop")
         try expectEqual(snapshot.branches.first { $0.name == "hotfix" }?.unmergedCommits, 0, "a hotfix in main is done")
+        try expectEqual(snapshot.branches.first { $0.name == "hotfix" }?.merged, .inDefaultBranch("main"), "in main, not yet in develop")
         try expectEqual(snapshot.unfinishedBranches.map(\.name), ["feature"], "the feature is not in develop yet")
     }
 
