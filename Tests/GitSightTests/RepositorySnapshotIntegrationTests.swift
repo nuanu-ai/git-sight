@@ -86,6 +86,16 @@ enum RepositorySnapshotIntegrationTests {
         try expectEqual(snapshot.stashes.first?.message.contains("saved work"), true, "stash reports its message")
         try expectEqual(snapshot.lastActivity, snapshot.worktrees.compactMap(\.lastActivity).max(), "repository reports latest local worktree activity")
         try expectEqual(fingerprintAfter, fingerprintBefore, "inspection leaves every repository file and directory unchanged")
+
+        // The link to the repository's page from each kind of remote URL; credentials in the URL never reach it.
+        for (remote, page) in [
+            ("https://agent:secret-token@example.com/team/app.git", "https://example.com/team/app"),
+            ("http://example.com/team/app.git", "http://example.com/team/app"),
+            ("ssh://git@example.com/team/app.git", "https://example.com/team/app")
+        ] {
+            try runGit(in: repositoryURL, ["remote", "set-url", "origin", remote])
+            try expectEqual(try RepositoryInspector().inspect(repositoryAt: repositoryURL).remoteWebURL?.absoluteString, page, "the page of \(remote)")
+        }
     }
 
     static func testEachBranchIsComparedWithItsOwnUpstream() throws {
