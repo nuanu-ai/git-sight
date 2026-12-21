@@ -373,7 +373,11 @@ final class WorkspaceModel {
                     self.watch()
                 }
             }
-            self?.changeTask = nil
+            guard let self else { return }
+            self.changeTask = nil
+            // Paths that came in while this stopped for a scan wait for no further report: a running scan rereads
+            // them when it ends, and one that already ended left that to this task.
+            if !self.changedPaths.isEmpty, !self.isScanning { self.repositoriesChanged([]) }
         }
     }
 
