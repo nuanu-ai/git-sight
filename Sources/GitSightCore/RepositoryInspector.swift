@@ -632,13 +632,13 @@ public struct RepositoryInspector {
             var unmerged = 0
             var merged: BranchSnapshot.Merged?
             if let base, checked[index] {
-                // Commits the base lacks; a branch the default branch took has none left to merge either way.
+                // Commits the base lacks; a branch the first line took has none left to merge either way.
                 let lacking = try ahead.map { $0[ref] ?? 0 }
                     ?? (notMerged.contains(ref) ? Self.count(git.output(in: repositoryURL, ["rev-list", "--count", ref, "--not", base.ref, "--"])) : 0)
                 if lacking == 0 {
                     merged = .inBase
                 } else if landed.contains(ref), let first = lines.first {
-                    merged = .inDefaultBranch(first.name)
+                    merged = .inLine(first.name)
                 } else {
                     unmerged = lacking
                 }

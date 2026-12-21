@@ -715,7 +715,7 @@ enum UnfinishedWorkIntegrationTests {
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         try expectEqual(snapshot.baseBranch, "develop", "features land in develop")
         try expectEqual(snapshot.branches.first { $0.name == "hotfix" }?.unmergedCommits, 0, "a hotfix in main is done")
-        try expectEqual(snapshot.branches.first { $0.name == "hotfix" }?.merged, .inDefaultBranch("main"), "in main, not yet in develop")
+        try expectEqual(snapshot.branches.first { $0.name == "hotfix" }?.merged, .inLine("main"), "in main, not yet in develop")
         try expectEqual(snapshot.unfinishedBranches.map(\.name), ["feature"], "the feature is not in develop yet")
     }
 

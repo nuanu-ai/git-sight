@@ -238,10 +238,10 @@ enum WorkText {
             : "Kept on purpose, with \(RepositoryText.commits(piece.amount)) on the server that \(repository.base) doesn't have"
     }
 
-    /// What is known of a merged branch: in the base, in the default branch only, or only the same changes.
+    /// What is known of a merged branch: in the base, in another long-lived line only, or only the same changes.
     private static func merged(_ place: WorkPlace, base: String) -> String {
         switch place.branch?.merged {
-        case .inDefaultBranch(let name)?: return "Merged into \(name), not yet into \(base)"
+        case .inLine(let name)?: return "Merged into \(name), not yet into \(base)"
         case .sameChanges?: return "Looks squash-merged into \(base)"
         default: return "Merged into \(base)"
         }

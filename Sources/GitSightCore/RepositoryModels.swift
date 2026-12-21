@@ -81,8 +81,9 @@ public struct BranchSnapshot: Equatable {
     public enum Merged: Equatable {
         /// Every commit of it is in the base.
         case inBase
-        /// Every commit of it is in the named default branch, which the base has not taken in yet.
-        case inDefaultBranch(String)
+        /// Every commit of it is in the named long-lived line, which the base has not taken in yet: the server's
+        /// default branch, or the release line when the default is another branch.
+        case inLine(String)
         /// Its commits are not in the base, but the base's history has the same changes to its files: a squash
         /// merge, as far as git-sight can tell. The same change made on the base alone, and reverted since, reads the same.
         case sameChanges

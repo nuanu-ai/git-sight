@@ -117,7 +117,7 @@ public enum AgentTask {
                 + " with \(RepositoryText.stashSize(piece.amount))"
         case .leftover:
             switch place.branch?.merged {
-            case .inDefaultBranch(let name)?: return "merged into \(literal(name)), not yet into \(literal(repository.base))"
+            case .inLine(let name)?: return "merged into \(literal(name)), not yet into \(literal(repository.base))"
             case .sameChanges?: return "looks squash-merged into \(literal(repository.base))"
             default: return "merged into \(literal(repository.base))"
             }
@@ -210,8 +210,8 @@ public enum AgentTask {
     /// What is known of a leftover's merge, and for one that only looks merged, what to check before it goes.
     private static func merge(of place: WorkPlace, base: String) -> String {
         switch place.branch?.merged {
-        case .inDefaultBranch(let name)?:
-            return "- Every commit of the branch is in \(literal(name)), the default branch, which \(base) hasn't taken in yet. Check it against \(base) before it goes."
+        case .inLine(let name)?:
+            return "- Every commit of the branch is in \(literal(name)), which \(base) hasn't taken in yet. Check that \(literal(name)) still has them before it goes."
         case .sameChanges?:
             return "- The branch looks squash-merged: \(base) has the same changes in its history, but not its commits. Check that \(base) still has them, since a change made there and reverted later reads the same. `git branch -d` will likely refuse it as not fully merged; don't force it, tell me how you checked."
         default:
@@ -229,13 +229,13 @@ public enum AgentTask {
             guard !groups.isEmpty else { continue }
             lines += ["", alike
                 ? "These look squash-merged: the base has the same changes in its history, but not their commits."
-                : "Merged: their commits are in the base, or where the line says."]
+                : "Merged: their commits are in the base, or in the branch their line names."]
             for (repository, places) in groups {
                 lines.append("In \(literal(repository.path.path)), base \(literal(repository.base)):")
                 for place in places {
                     var entry = "- \(branch(place) ?? "branch")" + (place.worktree.map { ", checked out in the worktree \(literal($0.path.path))" } ?? "")
-                    if case .inDefaultBranch(let name)? = place.branch?.merged {
-                        entry += "; its commits are in \(literal(name)), the default branch, not yet in the base"
+                    if case .inLine(let name)? = place.branch?.merged {
+                        entry += "; its commits are in \(literal(name)), which the base hasn't taken in yet"
                     }
                     lines.append(entry)
                     if place.worktree != nil { lines.append(ignoredFiles) }
@@ -244,7 +244,7 @@ public enum AgentTask {
         }
         lines += [
             "",
-            "Check each one before anything goes. For a merged branch, check that its commits are in the base. For one that looks squash-merged, check that the base still has its changes: git-sight found them in the base's history, and a change made there and reverted later reads the same. `git branch -d` will likely refuse such a branch as not fully merged; don't force it, tell me which ones and how you checked.",
+            "Check each one before anything goes. For a merged branch, check that its commits are where its line says: in the base, or in the branch the line names. For one that looks squash-merged, check that the base still has its changes: git-sight found them in the base's history, and a change made there and reverted later reads the same. `git branch -d` will likely refuse such a branch as not fully merged; don't force it, tell me which ones and how you checked.",
             "Then list the commands, `git worktree remove` before `git branch -d` for a branch in a worktree, and wait for me to confirm before running them. Leave every other branch where it is, and don't use -D or --force.",
             movedNote,
             dataNote
