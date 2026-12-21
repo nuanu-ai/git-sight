@@ -115,6 +115,30 @@ enum RepositoryScannerIntegrationTests {
         )
     }
 
+    /// A bare clone made straight into a project's .git folder, before any worktree is added, is a bare
+    /// repository: it has no worktree to read files from, and the scan reads it without failing.
+    static func testABareCloneInADotGitFolderIsBare() async throws {
+        let rootURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        let sourceURL = rootURL.appendingPathComponent("source")
+        let scanURL = rootURL.appendingPathComponent("scan")
+        try FileManager.default.createDirectory(at: sourceURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: scanURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        try runGit(in: sourceURL, ["init", "-b", "main"])
+        try runGit(in: sourceURL, ["config", "user.name", "Test User"])
+        try runGit(in: sourceURL, ["config", "user.email", "test@example.com"])
+        try runGit(in: sourceURL, ["commit", "--allow-empty", "-m", "Initial"])
+        try runGit(in: scanURL, ["clone", "--bare", sourceURL.path, scanURL.appendingPathComponent("project/.git").path])
+
+        let result = try await RepositoryScanner().scan(under: scanURL)
+        try expectEqual(result.failures.map(\.message), [], "the bare clone reads without failures")
+        try expectEqual(result.repositories.map { $0.worktrees.count }, [0], "and has no worktree")
+    }
+
     static func testScanInspectsMoreRepositoriesThanCores() async throws {
         let rootURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
