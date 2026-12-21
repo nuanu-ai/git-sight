@@ -205,12 +205,15 @@ public struct KeptBranch: Hashable, Codable {
         belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && ($0.tip != tip || $0.unpushedCommits > 0) }
     }
 
-    /// The marks stored as `data`, read one by one, so an entry that does not read loses no other.
+    /// The marks stored as `data`, read one by one, so an entry that does not read loses no other. A value that is
+    /// no list of entries reads as no marks.
     public static func stored(in data: Data) -> Set<KeptBranch> {
-        let entries = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
-        return Set((entries ?? []).compactMap { entry in
-            (try? JSONSerialization.data(withJSONObject: entry)).flatMap { try? JSONDecoder().decode(KeptBranch.self, from: $0) }
-        })
+        Set(((try? JSONDecoder().decode([Entry].self, from: data)) ?? []).compactMap(\.mark))
+    }
+
+    private struct Entry: Decodable {
+        let mark: KeptBranch?
+        init(from decoder: Decoder) { mark = try? KeptBranch(from: decoder) }
     }
 
     /// Whether the mark is on the repository at `url`, whichever path, through links or not, reaches it.

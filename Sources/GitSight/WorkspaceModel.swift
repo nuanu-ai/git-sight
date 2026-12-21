@@ -50,10 +50,7 @@ final class WorkspaceModel {
     /// The worktree or branch selected in the repository's list.
     private(set) var selectedPlaceID: String?
     /// The branches the owner keeps on purpose, as they were when marked.
-    private(set) var marks: Set<KeptBranch> = []
-    /// Stored entries this version cannot read as marks, written back as they were. Nil when the stored value is
-    /// not a list at all: then nothing is written over it.
-    @ObservationIgnored private var unreadableMarks: [Any]? = []
+    private(set) var marks = UserDefaults.standard.data(forKey: WorkspaceModel.marksKey).map(KeptBranch.stored) ?? []
 
     /// Whether the graph shows every branch, or only the branches checked out in worktrees, their copies on the
     /// server and the base, as VS Code does. Off until the user turns it on in the View menu.
@@ -112,18 +109,6 @@ final class WorkspaceModel {
     init() {
         if let path = UserDefaults.standard.string(forKey: Self.rootKey) {
             rootURL = URL(fileURLWithPath: path, isDirectory: true)
-        }
-        // Marks are read one by one, so an entry that does not read loses no other.
-        if let data = UserDefaults.standard.data(forKey: Self.marksKey) {
-            let entries = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
-            unreadableMarks = entries.map { _ in [] }
-            for entry in entries ?? [] {
-                if let mark = (try? JSONSerialization.data(withJSONObject: entry)).flatMap({ try? JSONDecoder().decode(KeptBranch.self, from: $0) }) {
-                    marks.insert(mark)
-                } else {
-                    unreadableMarks?.append(entry)
-                }
-            }
         }
         Task { [weak self] in
             while true {
@@ -337,11 +322,7 @@ final class WorkspaceModel {
     }
 
     private func storeMarks() {
-        guard let unreadableMarks,
-              let data = try? JSONSerialization.data(withJSONObject: marks.compactMap { mark in
-                  (try? JSONEncoder().encode(mark)).flatMap { try? JSONSerialization.jsonObject(with: $0) }
-              } + unreadableMarks)
-        else { return }
+        guard let data = try? JSONEncoder().encode(marks) else { return }
         UserDefaults.standard.set(data, forKey: Self.marksKey)
     }
 
