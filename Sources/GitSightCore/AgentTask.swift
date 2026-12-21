@@ -179,6 +179,9 @@ public enum AgentTask {
             let kept = place.isKept ? " (I keep this branch on purpose, don't delete it)" : ""
             lines.append("- \(name(place))\(kept): " + place.pieces.map { brief($0, in: place, repository: repository) }.joined(separator: ", ") + idle)
             if let worktree = place.worktree, !worktree.isMain { lines.append(ignoredFiles(in: worktree)) }
+            if place.branch?.merged == .sameChanges, place.pieces.contains(where: { $0.kind == .leftover }) {
+                lines.append("  Before it goes, check that \(literal(repository.base)) still has its changes: a change made there and reverted later reads the same. `git branch -d` will likely refuse it; don't force it.")
+            }
         }
         lines.append("Go through it in this order and show me a plan first: what to keep, what to merge, what can go. Don't delete anything until I confirm.")
         lines += [movedNote, dataNote]
