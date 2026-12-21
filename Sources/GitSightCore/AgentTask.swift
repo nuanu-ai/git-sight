@@ -112,7 +112,9 @@ public enum AgentTask {
         case .unpushed: return "\(RepositoryText.commits(piece.amount)) not on the server"
         case .detached: return "\(RepositoryText.commits(piece.amount)) on no branch"
         case .unmerged: return "\(RepositoryText.commits(piece.amount)) not merged into \(literal(repository.base))"
-        case .stash: return (piece.stash?.text.map { "stash \(literal($0))" } ?? "unnamed stash") + " with \(RepositoryText.stashSize(piece.amount))"
+        case .stash:
+            return (piece.stash?.text.map { "stash \(literal($0))" } ?? "unnamed stash") + (piece.stash.map { " at \($0.hash)" } ?? "")
+                + " with \(RepositoryText.stashSize(piece.amount))"
         case .leftover:
             switch place.branch?.merged {
             case .inDefaultBranch(let name)?: return "merged into \(literal(name)), not yet into \(literal(repository.base))"
@@ -189,6 +191,10 @@ public enum AgentTask {
             if place.branch?.merged == .sameChanges, place.pieces.contains(where: { $0.kind == .leftover }) {
                 lines.append("  Before it goes, check that \(literal(repository.base)) still has its changes: a change made there and reverted later reads the same. `git branch -d` will likely refuse it; don't force it.")
             }
+        }
+        // Each stash is named by its commit above; how to look into one is said once.
+        if places.contains(where: { $0.pieces.contains { $0.kind == .stash } }) {
+            lines.append("For a stash, `git stash show -p --include-untracked <commit>` shows its files, and `git show \"<commit>^2\"` what was staged when it was made. " + dropNote)
         }
         lines.append("Go through it in this order and show me a plan first: what to keep, what to merge, what can go. Don't delete anything until I confirm.")
         lines += [movedNote, dataNote]
