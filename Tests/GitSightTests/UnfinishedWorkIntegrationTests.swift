@@ -689,6 +689,35 @@ enum UnfinishedWorkIntegrationTests {
         try expectEqual(snapshot.unfinishedBranches.map(\.name), ["feature"], "the feature is not in develop yet")
     }
 
+    /// The branch the server's HEAD names is the repository's own line, never a leftover, even when the base is
+    /// another line: here develop is the default, main the release line, and no pushed branch says which one work
+    /// starts from, so main is the base and develop sits behind it.
+    static func testTheServersDefaultBranchIsNeverALeftover() throws {
+        let rootURL = scratchURL()
+        let originURL = rootURL.appendingPathComponent("origin.git")
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let old = ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"]
+        try runGit(in: rootURL, ["init", "--bare", "-b", "main", originURL.path])
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        for name in ["start", "release"] {
+            try "\(name)\n".write(to: repositoryURL.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", "\(name).txt"])
+            try runGit(in: repositoryURL, ["commit", "-m", name], environment: old)
+            if name == "start" { try runGit(in: repositoryURL, ["branch", "develop"]) }
+        }
+        try runGit(in: repositoryURL, ["remote", "add", "origin", originURL.path])
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "main", "develop"])
+        try runGit(in: repositoryURL, ["remote", "set-head", "origin", "develop"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(snapshot.baseBranch, "main", "with nothing to tell, main, the release line, is the base")
+        try expectEqual(snapshot.places.flatMap(\.pieces).map(\.kind), [], "develop, the server's default branch, is not a leftover")
+    }
+
     /// The server's default branch is develop, as git-flow repositories often set it. main is still the
     /// release line: neither it nor a hotfix it took is work.
     static func testDefaultOnDevelopKeepsMainAsTheReleaseLine() throws {
