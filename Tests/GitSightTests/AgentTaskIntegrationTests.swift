@@ -107,6 +107,41 @@ enum AgentTaskIntegrationTests {
         try expectEqual(task.contains("0 files"), false, "a stash of staged changes alone is not called empty")
     }
 
+    /// Between copying a task and running its commands, a branch may move or a worktree switch to another branch.
+    /// Every task names each branch with the commit it was at when copied and tells the agent to stop and report
+    /// if a branch is no longer there or a worktree no longer on its branch.
+    static func testATaskNamesTheCommitEachBranchWasAt() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
+        let old = ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"]
+        try runGit(in: repositoryURL, ["checkout", "-b", "attempt"])
+        try "attempt\n".write(to: repositoryURL.appendingPathComponent("attempt.txt"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", "attempt.txt"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Attempt"], environment: old)
+        try runGit(in: repositoryURL, ["push", "-u", "origin", "attempt"])
+        try runGit(in: repositoryURL, ["checkout", "main"])
+        try runGit(in: repositoryURL, ["branch", "done"])
+        try runGit(in: repositoryURL, ["branch", "held"])
+        try runGit(in: repositoryURL, ["push", "origin", "done", "held"])
+        try runGit(in: repositoryURL, ["worktree", "add", rootURL.appendingPathComponent("held-tree").path, "held"])
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        try expectEqual(snapshot.places.compactMap(\.branch?.name).sorted(), ["attempt", "done", "held", "main"], "every branch has a place")
+        let tasks = [
+            ("the repository's task", AgentTask.repository(snapshot), snapshot.places.filter { !$0.pieces.isEmpty }),
+            ("the leftovers task", AgentTask.leftovers(in: [snapshot]), snapshot.leftovers)
+        ] + snapshot.places.map { ("the task for \($0.branchLabel)", AgentTask.place($0, in: snapshot), [$0]) }
+        for (what, task, places) in tasks {
+            try expectEqual(places.isEmpty, false, "\(what) lists a branch")
+            for place in places {
+                let branch = try require(place.branch, "\(what): \(place.branchLabel) is a branch")
+                try expectEqual(task.contains("\(AgentTask.literal(branch.name)) at \(branch.tip ?? "?")"), true, "\(what) names \(branch.name) with its commit")
+            }
+            try expectEqual(task.contains("stop and tell me"), true, "\(what) says to stop if a branch moved or a worktree switched")
+        }
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {

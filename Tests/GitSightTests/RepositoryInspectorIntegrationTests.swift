@@ -167,7 +167,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a mark follows the repository, not its path", KeptBranchIntegrationTests.testMarkFollowsTheRepositoryNotItsPath),
             ("names in a task are data", AgentTaskIntegrationTests.testNamesInATaskAreData),
             ("a worktree's removal lists its ignored files first", AgentTaskIntegrationTests.testWorktreeRemovalListsIgnoredFilesFirst),
-            ("a stash's task shows what was staged", AgentTaskIntegrationTests.testAStashTaskShowsWhatWasStaged)
+            ("a stash's task shows what was staged", AgentTaskIntegrationTests.testAStashTaskShowsWhatWasStaged),
+            ("a task names the commit each branch was at", AgentTaskIntegrationTests.testATaskNamesTheCommitEachBranchWasAt)
         ] {
             await run(name: name, test, failures: &failures)
         }
