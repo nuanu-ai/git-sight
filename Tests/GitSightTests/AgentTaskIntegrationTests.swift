@@ -46,6 +46,40 @@ enum AgentTaskIntegrationTests {
         )
     }
 
+    /// `git worktree remove` deletes ignored files without asking, so a worktree git calls clean may still hold a
+    /// .env or a local database. Every task that proposes removing a worktree has the agent list what git does not
+    /// track there, ignored files included, and name it to the owner first; none calls the worktree empty.
+    static func testWorktreeRemovalListsIgnoredFilesFirst() throws {
+        let rootURL = scratchURL()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeRepository(rootURL.appendingPathComponent("repository"))
+        try ".env\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try runGit(in: repositoryURL, ["add", ".gitignore"])
+        try runGit(in: repositoryURL, ["commit", "-m", "Ignore .env"], environment: ["GIT_AUTHOR_DATE": "2000-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2000-01-01T00:00:00Z"])
+        try runGit(in: repositoryURL, ["push", "origin", "main"])
+        try runGit(in: repositoryURL, ["branch", "done"])
+        try runGit(in: repositoryURL, ["branch", "parked"])
+        try runGit(in: repositoryURL, ["push", "origin", "done", "parked"])
+        let treeURL = rootURL.appendingPathComponent("done-tree")
+        try runGit(in: repositoryURL, ["worktree", "add", treeURL.path, "done"])
+        try "SECRET=1\n".write(to: treeURL.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+
+        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let tree = try require(snapshot.places.first { $0.worktree?.isMain == false }, "the linked worktree is a place")
+        try expectEqual(tree.pieces.map(\.kind), [.leftover], "git calls the worktree clean: its branch is a leftover")
+        let tasks = [
+            ("the worktree's task", AgentTask.place(tree, in: snapshot)),
+            ("the repository's task", AgentTask.repository(snapshot)),
+            ("the leftovers task", AgentTask.leftovers(in: [snapshot]))
+        ] + snapshot.places.map { ("the task for \($0.branchLabel)", AgentTask.place($0, in: snapshot)) }
+        let check = "git -C \(AgentTask.literal(treeURL.path)) status --short --ignored"
+        for (what, task) in tasks where task.contains(AgentTask.literal(treeURL.path)) || task.contains("git worktree remove") {
+            try expectEqual(task.contains("status --short --ignored"), true, "\(what) has the agent list what git does not track, ignored files included")
+            try expectEqual(task.contains(AgentTask.literal(treeURL.path)) ? task.contains(check) : true, true, "\(what) gives the command for the worktree it names")
+            try expectEqual(task.contains("nothing else"), false, "\(what) does not call the worktree empty")
+        }
+    }
+
     /// No character but the task's own line ends breaks or hides a line; each entry is one line starting "- ";
     /// every name is among the task's JSON strings, whole; and the task tells the agent they are data.
     private static func expectData(_ task: String, entries: Int, names: [String], _ what: String) throws {
