@@ -250,8 +250,10 @@ struct RepositoryGraph: View {
                 }
                 .opacity(waitsForFocus ? 0 : 1)
                 .modifier(KeepsHead(head: layout.rows.first?.id, proxy: proxy, focus: focus, waitsForFocus: waitsForFocus))
-                .onChange(of: focus, initial: true) { _, target in scroll(to: target, in: layout, proxy: proxy) }
-                .onChange(of: layout.rows.count) { _, _ in scroll(to: focus, in: layout, proxy: proxy) }
+                // Scrolled to once it is drawn: a row further back comes with a later read, often of as many rows.
+                .onChange(of: focus.map(key).flatMap { id in layout.rows.contains { $0.id == id } ? id : nil }, initial: true) { _, id in
+                    scroll(to: id, proxy: proxy)
+                }
                 // The diff pane takes the lower part; the clicked file scrolls back into view.
                 .onChange(of: openFile?.path) { _, path in
                     guard let path, let openRow else { return }
@@ -294,10 +296,9 @@ struct RepositoryGraph: View {
         }
     }
 
-    /// Scrolls a row near the top once it is in the graph, then forgets it.
-    private func scroll(to target: GraphRowID?, in layout: Layout, proxy: ScrollViewProxy) {
-        let id = target.map(key)
-        guard let id, layout.rows.contains(where: { $0.id == id }) else {
+    /// Scrolls a row near the top, then forgets it.
+    private func scroll(to id: String?, proxy: ScrollViewProxy) {
+        guard let id else {
             // Nothing to scroll to: show the graph where it is.
             if waitsForFocus { DispatchQueue.main.async { waitsForFocus = false } }
             return

@@ -605,6 +605,9 @@ final class WorkspaceModel {
                 self.historyLimit = limit
                 self.scopeOwnCommits = own
                 if switched, let row = self.selectedRow { self.focusRow = row }
+                // A row this history lacks, such as a commit amended since, is not coming; waiting for it would
+                // keep the graph from following new commits.
+                if let row = self.focusRow, !commits.contains(where: { $0.fullHash == self.anchor(of: row) }) { self.focusRow = nil }
                 if first, self.focusRow != nil { self.graphWaitsForFocus = true }
                 if let row = self.openRow, let anchor = self.anchor(of: row) {
                     if !commits.contains(where: { $0.fullHash == anchor }) {
