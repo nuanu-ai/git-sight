@@ -48,6 +48,10 @@ struct RepositoryGraph: View {
     private var bend: CGFloat { min(rowHeight / 4, laneSpacing / 2) }
     /// Lines are thin, as in VS Code; the dots carry the weight.
     private static let lineWidth: CGFloat = 1
+    /// The lines take at most this share of the pane, so a wide history leaves the text its room.
+    private static let linesShare: CGFloat = 0.4
+    /// Lines past the limit fade out over this width: there is more, and it is not drawn.
+    private static let fade: CGFloat = 24
     /// Branch label colors with a little gray in them, so labels read without glaring. The hues are VS Code's graph
     /// palette, made to tell apart with color blindness too, in an order that never puts two alike side by side.
     /// Orange is the base's, as in VS Code, so VS Code's amber is a gold here. The first is the current branch's.
@@ -227,30 +231,33 @@ struct RepositoryGraph: View {
 
     var body: some View {
         let layout = layout()
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(Array(layout.rows.enumerated()), id: \.element.id) { index, item in
-                        row(item.row, indent: layout.indent[index], colors: layout.colors)
-                            .frame(height: rowHeight)
-                            .background { rails(layout, row: index) }
-                            .id(item.id)
-                            .onAppear {
-                                if index == layout.rows.count - 1 { onReachEnd() }
-                            }
+        GeometryReader { geometry in
+            let limit = geometry.size.width * Self.linesShare
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(layout.rows.enumerated()), id: \.element.id) { index, item in
+                            row(item.row, indent: min(layout.indent[index], limit), colors: layout.colors)
+                                .frame(height: rowHeight)
+                                .background { rails(layout, row: index, limit: limit) }
+                                .id(item.id)
+                                .onAppear {
+                                    if index == layout.rows.count - 1 { onReachEnd() }
+                                }
+                        }
                     }
+                    .padding(.vertical, 4)
                 }
-                .padding(.vertical, 4)
-            }
-            .opacity(waitsForFocus ? 0 : 1)
-            .modifier(KeepsHead(head: layout.rows.first?.id, proxy: proxy, focus: focus, waitsForFocus: waitsForFocus))
-            .onChange(of: focus, initial: true) { _, target in scroll(to: target, in: layout, proxy: proxy) }
-            .onChange(of: layout.rows.count) { _, _ in scroll(to: focus, in: layout, proxy: proxy) }
-            // The diff pane takes the lower part; the clicked file scrolls back into view.
-            .onChange(of: openFile?.path) { _, path in
-                guard let path, let openRow else { return }
-                DispatchQueue.main.async {
-                    withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("\(key(openRow))|\(path)") }
+                .opacity(waitsForFocus ? 0 : 1)
+                .modifier(KeepsHead(head: layout.rows.first?.id, proxy: proxy, focus: focus, waitsForFocus: waitsForFocus))
+                .onChange(of: focus, initial: true) { _, target in scroll(to: target, in: layout, proxy: proxy) }
+                .onChange(of: layout.rows.count) { _, _ in scroll(to: focus, in: layout, proxy: proxy) }
+                // The diff pane takes the lower part; the clicked file scrolls back into view.
+                .onChange(of: openFile?.path) { _, path in
+                    guard let path, let openRow else { return }
+                    DispatchQueue.main.async {
+                        withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("\(key(openRow))|\(path)") }
+                    }
                 }
             }
         }
@@ -353,7 +360,7 @@ struct RepositoryGraph: View {
     }
 
     /// One row's piece of the bands, lines and nodes. Each row draws its own, so only the rows on screen are drawn.
-    private func rails(_ layout: Layout, row: Int) -> some View {
+    private func rails(_ layout: Layout, row: Int, limit: CGFloat) -> some View {
         Canvas { context, size in
             /// The middle of any row, from this row's top.
             func y(_ other: Int) -> CGFloat { (CGFloat(other - row) + 0.5) * rowHeight }
@@ -378,6 +385,12 @@ struct RepositoryGraph: View {
                 context.drawLayer { layer in
                     layer.clip(to: band)
                     layer.fill(Path(CGRect(x: Self.bandInset, y: 0, width: 3, height: rowHeight)), with: .color(.orange))
+                }
+            }
+            if layout.indent[row] > limit {
+                context.clipToLayer { mask in
+                    mask.fill(Path(CGRect(x: 0, y: 0, width: limit, height: rowHeight)), with: .linearGradient(
+                        Gradient(colors: [.black, .clear]), startPoint: CGPoint(x: limit - Self.fade, y: 0), endPoint: CGPoint(x: limit, y: 0)))
                 }
             }
             // Lines go on a layer of their own, with a ring of space cut around the node, as in VS Code.
