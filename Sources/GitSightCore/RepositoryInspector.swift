@@ -249,13 +249,14 @@ public struct RepositoryInspector {
     /// How many commits a history reads at first and adds each time the user scrolls to its end.
     public static let historyPage = 300
 
-    /// Commits `git log` reaches from `revisions`, newest first and children before parents, at most `limit` of them.
+    /// Commits `git log` reaches from `revisions`, newest first by commit date and children before parents, at most
+    /// `limit` of them. By date, a branch that merged main stays beside it; listed whole, it left a line open for each merge.
     /// Boundary commits mark where the range starts, e.g. what the server already has.
     public func history(in repositoryURL: URL, revisions: [String], limit: Int = historyPage) throws -> [CommitSnapshot] {
         let format = "%m%x1F%H%x1F%h%x1F%s%x1F%an%x1F%cI%x1F%P%x1F%D%x1E"
         // "--" keeps a file named like a revision, e.g. HEAD, from making git log ambiguous.
         let output = try git.output(in: repositoryURL, [
-            "log", "--topo-order", "--boundary", "--decorate=full", "-n", String(limit), "--date=iso-strict", "--pretty=format:\(format)"
+            "log", "--date-order", "--boundary", "--decorate=full", "-n", String(limit), "--date=iso-strict", "--pretty=format:\(format)"
         ] + revisions + ["--"])
         var commits = try Self.records(output).map { record in
             let fields = Self.fields(record)
