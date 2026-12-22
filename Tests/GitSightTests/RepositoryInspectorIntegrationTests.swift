@@ -122,6 +122,7 @@ enum RepositoryInspectorIntegrationTests {
             ("branch history keeps what the server has below local work", CommitTopologyIntegrationTests.testBranchHistoryKeepsWhatTheServerHasBelowLocalWork),
             ("the checked-out graph leaves other branches out", CommitTopologyIntegrationTests.testCheckedOutHistoryLeavesOtherBranchesOut),
             ("history reads further when asked for more", CommitTopologyIntegrationTests.testHistoryReadsFurtherWhenAskedForMore),
+            ("branches that merged main are drawn beside it by date", CommitTopologyIntegrationTests.testBranchesThatMergedMainAreDrawnBesideItByDate),
             ("reading never runs programs from repository config", GitSafetyIntegrationTests.testReadingNeverRunsProgramsFromRepositoryConfig),
             ("a worktree's own config runs no program", GitSafetyIntegrationTests.testAWorktreesOwnConfigRunsNoProgram),
             ("filters the user set up still apply", GitSafetyIntegrationTests.testFiltersTheUserSetUpStillApply),

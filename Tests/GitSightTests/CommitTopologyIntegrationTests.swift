@@ -119,8 +119,8 @@ enum CommitTopologyIntegrationTests {
         let x = try commit("X", day: 2, r)
         let y = try commit("Y", day: 3, x)
         let b = try commit("B", day: 4, x)
-        let a = try commit("A", day: 5, y)
-        let m2 = try commit("Merge B", day: 6, y, b)
+        let m2 = try commit("Merge B", day: 5, y, b)
+        let a = try commit("A", day: 6, y)
         let m1 = try commit("Merge A", day: 7, m2, a)
         let history = try RepositoryInspector().history(in: repositoryURL, revisions: [m1])
         try expectEqual(history.map(\.subject), ["Merge A", "A", "Merge B", "B", "Y", "X", "R"], "fixture lists the merged branches in this order")
@@ -222,6 +222,48 @@ enum CommitTopologyIntegrationTests {
         try expectEqual(try inspector.history(of: ["HEAD"], in: repositoryURL, limit: 2).map(\.subject), ["Commit 5", "Commit 4"], "a history stops at its limit")
         try expectEqual(try inspector.history(of: ["HEAD"], in: repositoryURL, limit: 4).map(\.subject), ["Commit 5", "Commit 4", "Commit 3", "Commit 2"], "a larger limit reads further back")
         try expectEqual(try inspector.repositoryHistory(in: repositoryURL, limit: 3).count, 3, "the whole repository's graph reads as far as asked")
+    }
+
+    /// Twelve branches stacked on each other, each with main merged into it, that land on main together.
+    static func testBranchesThatMergedMainAreDrawnBesideItByDate() throws {
+        let repositoryURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repositoryURL) }
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        let emptyTree = try gitOutput(in: repositoryURL, ["hash-object", "-t", "tree", "/dev/null"])
+        // The rows show when a commit was made; when its change was first written, as after a rebase, does not order them.
+        func commit(_ subject: String, minute: Int, _ parents: String...) throws -> String {
+            try gitOutput(in: repositoryURL, ["commit-tree", emptyTree, "-m", subject] + parents.flatMap { ["-p", $0] }, environment: [
+                "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@example.com",
+                "GIT_AUTHOR_DATE": "\(1_800_000_000 - minute * 60) +0000", "GIT_COMMITTER_DATE": "\(1_800_000_000 + minute * 60) +0000"
+            ])
+        }
+        var main = try commit("Main 0", minute: 0)
+        var branch = main
+        var expected = ["Main 0"]
+        for index in 1...12 {
+            // Main's sixth was made on a computer whose clock ran ahead of the merge on top of it.
+            main = try commit("Main \(index)", minute: index * 10 + (index == 6 ? 5 : 0), main)
+            let work = try commit("Work \(index)", minute: index * 10 + 1, branch)
+            branch = try commit("Merge main \(index)", minute: index * 10 + 2, work, main)
+            let below = ["Work \(index)", "Main \(index)"]
+            expected = ["Merge main \(index)"] + (index == 6 ? below.reversed() : below) + expected
+        }
+        // Main moves on once more before the branches land on it.
+        main = try commit("Main 13", minute: 130, main)
+        let land = try commit("Land", minute: 131, main, branch)
+        expected = ["Land", "Main 13"] + expected
+
+        let history = try RepositoryInspector().history(in: repositoryURL, revisions: [land])
+        let widest = CommitGraph.rows(history, color: { _ in nil }, fresh: { 0 }).map(\.output.count).max() ?? 0
+        try expectEqual(widest <= 4, true, "main and the branches run side by side in a handful of lines, not one per branch (\(widest) lines)")
+        try expectEqual(history.map(\.subject), expected, "commits come newest first by the date they show, each above its parents")
+        let page = try RepositoryInspector().history(in: repositoryURL, revisions: [land], limit: 10)
+        try expectEqual(page.map(\.subject), Array(expected.prefix(10)), "reading further back adds rows below and moves none")
     }
 
     static func testHistoryReadsRevisionsShadowedByFileNames() throws {
