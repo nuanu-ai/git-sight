@@ -262,8 +262,14 @@ enum CommitTopologyIntegrationTests {
         let widest = CommitGraph.rows(history, color: { _ in nil }, fresh: { 0 }).map(\.output.count).max() ?? 0
         try expectEqual(widest <= 4, true, "main and the branches run side by side in a handful of lines, not one per branch (\(widest) lines)")
         try expectEqual(history.map(\.subject), expected, "commits come newest first by the date they show, each above its parents")
-        let page = try RepositoryInspector().history(in: repositoryURL, revisions: [land], limit: 10)
-        try expectEqual(page.map(\.subject), Array(expected.prefix(10)), "reading further back adds rows below and moves none")
+
+        // Two more branches committed in the same second; pages end between them and around the clock that ran ahead.
+        let tips = try ["Left", "Right"].map { try commit($0, minute: 140, land) }
+        let whole = try RepositoryInspector().history(in: repositoryURL, revisions: tips).map(\.subject)
+        for limit in [1, 2, 23, 24, 25] {
+            let page = try RepositoryInspector().history(in: repositoryURL, revisions: tips, limit: limit)
+            try expectEqual(page.map(\.subject), Array(whole.prefix(limit)), "reading further back adds rows below and moves none")
+        }
     }
 
     /// Main is five commits ahead of the server, and a topic branch has main as the server has it merged in.
