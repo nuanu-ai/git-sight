@@ -88,8 +88,6 @@ final class WorkspaceModel {
     private(set) var rowFilesError: String?
     /// A row the graph scrolls to once it is drawn. Kept until the history that holds it has loaded.
     var focusRow: GraphRowID?
-    /// The place whose tip row is still to be found in history that has not loaded yet.
-    private var pendingTip: String?
     /// A repository's first graph stays hidden until it has scrolled to `focusRow`, so its top never flashes first.
     var graphWaitsForFocus = false
     /// The file whose diff is open under the graph.
@@ -452,8 +450,6 @@ final class WorkspaceModel {
             closeRow()
         }
         focusRow = row
-        // A branch's tip is known once the history holding it has loaded.
-        pendingTip = row == nil ? place.id : nil
         selectedLine = line(of: place, row: row)
         selectedRow = row
         if selectedLine == scope, scope != nil { return }
@@ -470,7 +466,6 @@ final class WorkspaceModel {
         guard scope != nil else { return }
         selectedLine = nil
         focusRow = nil
-        pendingTip = nil
         loadHistory(line: nil, limit: RepositoryInspector.historyPage)
     }
 
@@ -506,16 +501,9 @@ final class WorkspaceModel {
         }
     }
 
-    /// The commit a place's branch or HEAD is at, once the history holding it has loaded.
+    /// The commit a place's HEAD or branch is at, or that its stashes sit on. The history holding it may still have to load.
     private func tipRow(of place: WorkPlace) -> GraphRowID? {
-        if let head = place.worktree?.head { return .commit(head) }
-        if let name = place.branchName, place.branch != nil,
-           let commit = history?.first(where: { $0.refs.contains { $0.kind == .branch && $0.name == name } }) {
-            return .commit(commit.fullHash)
-        }
-        // A live branch's tip is waited for, not swapped for an older stash base on it.
-        guard place.branch == nil else { return nil }
-        return place.pieces.compactMap(\.stash?.base).first.map { .commit($0) }
+        (place.worktree?.head ?? place.branch?.tip ?? place.pieces.compactMap(\.stash?.base).first).map { .commit($0) }
     }
 
     /// Opens a row's files under it, or closes them if that row is already open.
@@ -542,7 +530,6 @@ final class WorkspaceModel {
         historyError = nil
         isLoadingMore = false
         focusRow = nil
-        pendingTip = nil
         graphWaitsForFocus = false
         scope = nil
         selectedLine = nil
@@ -618,11 +605,6 @@ final class WorkspaceModel {
                 self.historyLimit = limit
                 self.scopeOwnCommits = own
                 if switched, let row = self.selectedRow { self.focusRow = row }
-                if let id = self.pendingTip, id == self.selectedPlaceID, let place = self.selectedPlace,
-                   let row = self.tipRow(of: place) {
-                    self.pendingTip = nil
-                    self.focusRow = row
-                }
                 if first, self.focusRow != nil { self.graphWaitsForFocus = true }
                 if let row = self.openRow, let anchor = self.anchor(of: row) {
                     if !commits.contains(where: { $0.fullHash == anchor }) {
@@ -640,7 +622,6 @@ final class WorkspaceModel {
                     // The branch is gone since; all branches are still there to show, without the row.
                     self.selectedLine = nil
                     self.focusRow = nil
-                    self.pendingTip = nil
                     self.loadHistory(line: nil, limit: RepositoryInspector.historyPage)
                     return
                 }
