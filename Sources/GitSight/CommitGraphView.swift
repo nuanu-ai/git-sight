@@ -106,8 +106,9 @@ struct RepositoryGraph: View {
         var commitIndex: [String: Int] = [:]
         var extraRow: [Int: Int] = [:]
         var extraLane: [Int: Int] = [:]
-        /// The extras whose dashed line crosses each row, from their own row down to their commit's.
-        var dashes: [[Int]] = []
+        /// The extras stacked over the commit each row leads to, top to bottom; their dashed lines may cross the row.
+        /// The rows of a stack share one array, so thousands of stashes on a commit stay cheap.
+        var stack: [[Int]] = []
         /// The commit or extra each row belongs to; a file's row belongs to the one it is listed under.
         var owner: [GraphRowID] = []
         /// Each commit's row of the graph, by its index in `commits`.
@@ -184,21 +185,17 @@ struct RepositoryGraph: View {
         }
         // The extras over one commit stack to the right of every line they cross, the top one furthest out,
         // so each dashed line runs down past the ones below it.
-        layout.dashes = Array(repeating: [], count: layout.rows.count)
+        layout.stack = Array(repeating: [], count: layout.rows.count)
         for (anchor, stack) in extrasByAnchor {
-            guard let anchorRow = layout.commitRow[anchor], let index = layout.commitIndex[anchor] else { continue }
+            guard let top = layout.extraRow[stack[0]], let anchorRow = layout.commitRow[anchor], let index = layout.commitIndex[anchor] else { continue }
             let row = layout.graph[index]
             // Right of the lines a merge starts too, so a dashed line never runs down a merged branch's lane.
             let first = max(row.input.count, row.output.count, row.dot + 1)
-            for (position, extra) in stack.enumerated() {
-                guard let extraRow = layout.extraRow[extra] else { continue }
-                let lane = first + stack.count - 1 - position
-                layout.extraLane[extra] = lane
-                // The commit's own row too: the dashed line turns into it there, and its labels start past the turn.
-                for crossed in extraRow...anchorRow {
-                    reach[crossed] = max(reach[crossed], lane)
-                    layout.dashes[crossed].append(extra)
-                }
+            for (position, extra) in stack.enumerated() { layout.extraLane[extra] = first + stack.count - 1 - position }
+            // The commit's own row too: the dashed lines turn into it there, and its labels start past the turns.
+            for crossed in top...anchorRow {
+                reach[crossed] = max(reach[crossed], first + stack.count - 1)
+                layout.stack[crossed] = stack
             }
         }
         layout.indent = reach.map { laneX($0) + Self.textGap }
@@ -415,9 +412,11 @@ struct RepositoryGraph: View {
                 for (hue, path) in paths {
                     context.stroke(path, with: .color(hue.line), lineWidth: Self.lineWidth)
                 }
-                for index in layout.dashes[row] {
-                    guard let extraRow = layout.extraRow[index], let lane = layout.extraLane[index],
-                          let anchorRow = layout.commitRow[extras[index].anchor], let anchor = layout.commitIndex[extras[index].anchor] else { continue }
+                // From the innermost out, to the first whose turn is past the limit: the rest share its way in to the commit.
+                for index in layout.stack[row].reversed() {
+                    guard let extraRow = layout.extraRow[index], let lane = layout.extraLane[index], laneX(lane) <= limit + laneSpacing + turn else { break }
+                    // Above its own row a line has not started yet.
+                    guard extraRow <= row, let anchorRow = layout.commitRow[extras[index].anchor], let anchor = layout.commitIndex[extras[index].anchor] else { continue }
                     // One color for everything on a commit, its line's; the node's shape tells files from a stash.
                     let color = layout.graph[anchor].color.line
                     let center = CGPoint(x: laneX(lane), y: y(extraRow))
