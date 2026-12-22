@@ -266,6 +266,43 @@ enum CommitTopologyIntegrationTests {
         try expectEqual(page.map(\.subject), Array(expected.prefix(10)), "reading further back adds rows below and moves none")
     }
 
+    /// Main is five commits ahead of the server, and a topic branch has main as the server has it merged in.
+    static func testOwnCommitsStayTheSameAsMoreHistoryLoads() throws {
+        let repositoryURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: repositoryURL) }
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        let emptyTree = try gitOutput(in: repositoryURL, ["hash-object", "-t", "tree", "/dev/null"])
+        func commit(_ subject: String, minute: Int, _ parents: [String]) throws -> String {
+            let date = "\(1_800_000_000 + minute * 60) +0000"
+            return try gitOutput(in: repositoryURL, ["commit-tree", emptyTree, "-m", subject] + parents.flatMap { ["-p", $0] }, environment: [
+                "GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@example.com",
+                "GIT_AUTHOR_DATE": date, "GIT_COMMITTER_DATE": date
+            ])
+        }
+        var main: [String] = []
+        for index in 1...8 { main.append(try commit("Main \(index)", minute: index, main.suffix(1))) }
+        let work = try commit("Topic work", minute: 20, [main[1]])
+        let topic = try commit("Merge main", minute: 21, [work, main[2]])
+        try runGit(in: repositoryURL, ["update-ref", "refs/heads/main", main[7]])
+        try runGit(in: repositoryURL, ["update-ref", "refs/heads/topic", topic])
+        try runGit(in: repositoryURL, ["update-ref", "refs/remotes/origin/main", main[2]])
+
+        func own(_ tip: String, base: String = "refs/remotes/origin/main", limit: Int) throws -> [String] {
+            let history = try RepositoryInspector().history(in: repositoryURL, revisions: ["--branches", "--remotes"], limit: limit)
+            let subjects = Dictionary(uniqueKeysWithValues: history.map { ($0.fullHash, $0.subject) })
+            return CommitGraph.ownCommits(from: tip, base: base, in: history).compactMap { subjects[$0] }
+        }
+        try expectEqual(try own(main[7], limit: 100), ["Main 8", "Main 7", "Main 6", "Main 5", "Main 4"], "main's own commits are the ones its copy on the server lacks")
+        try expectEqual(try own(main[7], limit: 5), ["Main 8", "Main 7", "Main 6"], "they are the same on a first page that ends above the server's copy")
+        try expectEqual(try own(topic, limit: 100), ["Merge main", "Topic work"], "a branch's own commits end where it left the base, past the merges of the base into it")
+        try expectEqual(try own(topic, base: "refs/heads/main", limit: 100), ["Merge main", "Topic work"], "without a server the local base ends them")
+    }
+
     static func testHistoryReadsRevisionsShadowedByFileNames() throws {
         let rootURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
