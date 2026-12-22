@@ -50,8 +50,9 @@ struct RepositoryGraph: View {
     private static let lineWidth: CGFloat = 1
     /// The lines take at most this share of the pane, so a wide history leaves the text its room.
     private static let linesShare: CGFloat = 0.4
-    /// Lines past the limit fade out over this width: there is more, and it is not drawn.
-    private static let fade: CGFloat = 24
+    /// A row's text keeps this far from its last line. Lines past the limit fade out over the same width, so a line
+    /// that fits is never dimmed, whatever its neighbours do.
+    private static let textGap: CGFloat = 12
     /// Branch label colors with a little gray in them, so labels read without glaring. The hues are VS Code's graph
     /// palette, made to tell apart with color blindness too, in an order that never puts two alike side by side.
     /// Orange is the base's, as in VS Code, so VS Code's amber is a gold here. The first is the current branch's.
@@ -200,7 +201,7 @@ struct RepositoryGraph: View {
                 }
             }
         }
-        layout.indent = reach.map { laneX($0) + 12 }
+        layout.indent = reach.map { laneX($0) + Self.textGap }
         return layout
     }
 
@@ -391,7 +392,7 @@ struct RepositoryGraph: View {
             if layout.indent[row] > limit {
                 context.clipToLayer { mask in
                     mask.fill(Path(CGRect(x: 0, y: 0, width: limit, height: rowHeight)), with: .linearGradient(
-                        Gradient(colors: [.black, .clear]), startPoint: CGPoint(x: limit - Self.fade, y: 0), endPoint: CGPoint(x: limit, y: 0)))
+                        Gradient(colors: [.black, .clear]), startPoint: CGPoint(x: limit - Self.textGap, y: 0), endPoint: CGPoint(x: limit, y: 0)))
                 }
             }
             // Lines go on a layer of their own, with a ring of space cut around the node, as in VS Code.
