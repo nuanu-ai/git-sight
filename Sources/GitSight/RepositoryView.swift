@@ -736,7 +736,6 @@ private struct GraphPane: View {
         if let worktree = place.worktree, worktree.dirtyFileCount > 0 { rows.insert(.uncommitted(worktree.path)) }
         for piece in place.pieces { if let stash = piece.stash { rows.insert(.stash(stash.hash)) } }
 
-        let byHash = Dictionary(commits.map { ($0.fullHash, $0) }, uniquingKeysWith: { first, _ in first })
         let tip: String? = place.worktree?.head ?? place.branchName.flatMap { name in
             commits.first { $0.refs.contains { $0.kind == .branch && $0.name == name } }?.fullHash
         }
@@ -747,24 +746,7 @@ private struct GraphPane: View {
             if !rows.contains(where: \.isCommit) { rows.insert(.commit(tip)) }
             return rows
         }
-        // What the base already has, on the server if it is there, so the base's own unpushed commits still count.
-        let baseRefs = commits.filter { commit in
-            commit.refs.contains { $0.kind == .remoteBranch && "refs/remotes/\($0.name)" == repository.baseRef }
-        }
-        let baseTips = baseRefs.isEmpty
-            ? commits.filter { $0.refs.contains { $0.kind == .branch && $0.name == repository.base } }
-            : baseRefs
-        var inBase = Set<String>()
-        var queue = baseTips.map(\.fullHash)
-        while let hash = queue.popLast() {
-            guard inBase.insert(hash).inserted, let commit = byHash[hash] else { continue }
-            queue += commit.parents
-        }
-        var hash: String? = tip
-        while let current = hash, !inBase.contains(current), let commit = byHash[current] {
-            rows.insert(.commit(current))
-            hash = commit.parents.first
-        }
+        rows.formUnion(CommitGraph.ownCommits(from: tip, base: repository.baseRef, in: commits).map { .commit($0) })
         if rows.isEmpty || !rows.contains(where: \.isCommit) { rows.insert(.commit(tip)) }
         return rows
     }
