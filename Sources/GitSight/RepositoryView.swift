@@ -699,6 +699,7 @@ private struct GraphPane: View {
                     onOpenFile: model.toggleDiff,
                     onReachEnd: model.loadMoreHistory
                 )
+                .equatable()
             } else {
                 ProgressView()
                     .controlSize(.small)

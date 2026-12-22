@@ -2,7 +2,7 @@ import GitSightCore
 import SwiftUI
 
 /// Uncommitted files or a stash, drawn as a row of its own right above the commit it sits on.
-struct GraphExtra {
+struct GraphExtra: Equatable {
     enum Kind { case uncommitted, stash }
 
     let id: GraphRowID
@@ -101,13 +101,17 @@ struct RepositoryGraph: View {
         var commitIndex: [String: Int] = [:]
         var extraRow: [Int: Int] = [:]
         var extraLane: [Int: Int] = [:]
+        /// The extras whose dashed line crosses each row, from their own row down to their commit's.
+        var dashes: [[Int]] = []
+        /// The commit or extra each row belongs to; a file's row belongs to the one it is listed under.
+        var owner: [GraphRowID] = []
         /// Each commit's row of the graph, by its index in `commits`.
         var graph: [GraphRow<Hue>] = []
         /// The lines running down each row; for a commit's row, the ones going on below it.
         var lines: [[GraphRow<Hue>.Line]] = []
         /// Where each row's text starts: after the rightmost line crossing it.
         var indent: [CGFloat] = []
-        /// The unpushed commit each row belongs to, for the band of work only this Mac has.
+        /// Whether each row belongs to an unpushed commit, for the band of work only this Mac has.
         var local: [Bool] = []
         /// Each commit's color, by hash: the color of the line of history it is on.
         var colors: [String: Hue] = [:]
@@ -124,8 +128,14 @@ struct RepositoryGraph: View {
     private func layout() -> Layout {
         var layout = Layout()
         let extrasByAnchor = Dictionary(grouping: extras.indices, by: { extras[$0].anchor })
-        var owners: [Bool] = []
-        func appendFiles(after id: GraphRowID, local: Bool) {
+        /// Marks the rows added since the last call as this commit's or extra's.
+        func own(_ id: GraphRowID, local: Bool) {
+            while layout.owner.count < layout.rows.count {
+                layout.owner.append(id)
+                layout.local.append(local)
+            }
+        }
+        func appendFiles(after id: GraphRowID) {
             guard id == openRow else { return }
             let owner = key(id)
             if let filesError {
@@ -137,22 +147,20 @@ struct RepositoryGraph: View {
             } else {
                 layout.rows.append(("\(owner)|loading", .note(nil)))
             }
-            while owners.count < layout.rows.count { owners.append(local) }
         }
         for (index, commit) in commits.enumerated() {
             for extra in extrasByAnchor[commit.fullHash] ?? [] {
                 layout.extraRow[extra] = layout.rows.count
                 layout.rows.append((key(extras[extra].id), .extra(extra)))
-                owners.append(false)
-                appendFiles(after: extras[extra].id, local: false)
+                appendFiles(after: extras[extra].id)
+                own(extras[extra].id, local: false)
             }
             layout.commitRow[commit.fullHash] = layout.rows.count
             layout.commitIndex[commit.fullHash] = index
             layout.rows.append((commit.fullHash, .commit(index)))
-            owners.append(commit.isUnpushed)
-            appendFiles(after: .commit(commit.fullHash), local: commit.isUnpushed)
+            appendFiles(after: .commit(commit.fullHash))
+            own(.commit(commit.fullHash), local: commit.isUnpushed)
         }
-        layout.local = owners
         layout.graph = graph()
         for (index, row) in layout.graph.enumerated() { layout.colors[commits[index].fullHash] = row.color }
 
@@ -171,6 +179,7 @@ struct RepositoryGraph: View {
         }
         // The extras over one commit stack to the right of every line they cross, the top one furthest out,
         // so each dashed line runs down past the ones below it.
+        layout.dashes = Array(repeating: [], count: layout.rows.count)
         for (anchor, stack) in extrasByAnchor {
             guard let anchorRow = layout.commitRow[anchor], let index = layout.commitIndex[anchor] else { continue }
             let row = layout.graph[index]
@@ -181,7 +190,10 @@ struct RepositoryGraph: View {
                 let lane = first + stack.count - 1 - position
                 layout.extraLane[extra] = lane
                 // The commit's own row too: the dashed line turns into it there, and its labels start past the turn.
-                for crossed in extraRow...anchorRow { reach[crossed] = max(reach[crossed], lane) }
+                for crossed in extraRow...anchorRow {
+                    reach[crossed] = max(reach[crossed], lane)
+                    layout.dashes[crossed].append(extra)
+                }
             }
         }
         layout.indent = reach.map { laneX($0) + 12 }
@@ -217,18 +229,15 @@ struct RepositoryGraph: View {
         let layout = layout()
         ScrollViewReader { proxy in
             ScrollView {
-                ZStack(alignment: .topLeading) {
-                    rails(layout)
-                        .frame(height: rowHeight * CGFloat(layout.rows.count))
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(layout.rows.enumerated()), id: \.element.id) { index, item in
-                            row(item.row, indent: layout.indent[index], colors: layout.colors)
-                                .frame(height: rowHeight)
-                                .id(item.id)
-                                .onAppear {
-                                    if index == layout.rows.count - 1 { onReachEnd() }
-                                }
-                        }
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(layout.rows.enumerated()), id: \.element.id) { index, item in
+                        row(item.row, indent: layout.indent[index], colors: layout.colors)
+                            .frame(height: rowHeight)
+                            .background { rails(layout, row: index) }
+                            .id(item.id)
+                            .onAppear {
+                                if index == layout.rows.count - 1 { onReachEnd() }
+                            }
                     }
                 }
                 .padding(.vertical, 4)
@@ -343,76 +352,62 @@ struct RepositoryGraph: View {
         }
     }
 
-    private func rails(_ layout: Layout) -> some View {
+    /// One row's piece of the bands, lines and nodes. Each row draws its own, so only the rows on screen are drawn.
+    private func rails(_ layout: Layout, row: Int) -> some View {
         Canvas { context, size in
-            func y(_ row: Int) -> CGFloat { (CGFloat(row) + 0.5) * rowHeight }
-            func shape(_ rows: Range<Int>) -> Path {
-                let rect = CGRect(x: Self.bandInset, y: CGFloat(rows.lowerBound) * rowHeight,
-                                  width: size.width - Self.bandInset * 2, height: CGFloat(rows.count) * rowHeight)
-                return Path(roundedRect: rect, cornerRadius: 6)
-            }
-            /// Neighbouring rows that pass the test, as one block each, so a band has one pair of rounded corners.
-            func runs(_ test: (Int) -> Bool) -> [Range<Int>] {
-                var runs: [Range<Int>] = []
-                var start: Int?
-                for index in 0...layout.rows.count {
-                    let inside = index < layout.rows.count && test(index)
-                    if inside, start == nil { start = index }
-                    if !inside, let first = start { runs.append(first..<index); start = nil }
-                }
-                return runs
-            }
-            var owner: GraphRowID?
-            let selected = layout.rows.map { item -> Bool in
-                switch item.row {
-                case .commit(let commit): owner = .commit(commits[commit].fullHash)
-                case .extra(let extra): owner = extras[extra].id
-                case .file, .note: break
-                }
-                return owner.map(highlighted.contains) ?? false
+            /// The middle of any row, from this row's top.
+            func y(_ other: Int) -> CGFloat { (CGFloat(other - row) + 0.5) * rowHeight }
+            func isSelected(_ row: Int) -> Bool { highlighted.contains(layout.owner[row]) }
+            /// This row's piece of a band over neighbouring rows that pass the test. It reaches past the row
+            /// where the band goes on, so the band has one pair of rounded corners at each end.
+            func band(_ test: (Int) -> Bool) -> Path? {
+                guard test(row) else { return nil }
+                let top = row > 0 && test(row - 1) ? -rowHeight : 0
+                let bottom = row + 1 < layout.rows.count && test(row + 1) ? rowHeight * 2 : rowHeight
+                return Path(roundedRect: CGRect(x: Self.bandInset, y: top, width: size.width - Self.bandInset * 2, height: bottom - top), cornerRadius: 6)
             }
             // Work only this Mac has gets a warm band; the selected place's rows the accent band over it.
             // The orange edge runs inside the band's rounded corner and shows through the selection.
-            for run in runs({ layout.local[$0] && !selected[$0] }) {
-                context.fill(shape(run), with: .color(.orange.opacity(0.1)))
+            if let band = band({ layout.local[$0] && !isSelected($0) }) {
+                context.fill(band, with: .color(.orange.opacity(0.1)))
             }
-            for run in runs({ selected[$0] }) {
-                context.fill(shape(run), with: .color(.accentColor.opacity(0.16)))
+            if let band = band(isSelected) {
+                context.fill(band, with: .color(.accentColor.opacity(0.16)))
             }
-            for run in runs({ layout.local[$0] }) {
+            if let band = band({ layout.local[$0] }) {
                 context.drawLayer { layer in
-                    layer.clip(to: shape(run))
-                    let edge = CGRect(x: Self.bandInset, y: CGFloat(run.lowerBound) * rowHeight, width: 3, height: CGFloat(run.count) * rowHeight)
-                    layer.fill(Path(edge), with: .color(.orange))
+                    layer.clip(to: band)
+                    layer.fill(Path(CGRect(x: Self.bandInset, y: 0, width: 3, height: rowHeight)), with: .color(.orange))
                 }
             }
-            // Lines go on a layer of their own, with a ring of space cut around every node, as in VS Code.
+            // Lines go on a layer of their own, with a ring of space cut around the node, as in VS Code.
             context.drawLayer { context in
-                // One path per color, stroked once, so a long history draws in a few calls.
+                // One path per color, stroked once.
                 var paths: [Hue: Path] = [:]
-                for (row, lines) in layout.lines.enumerated() {
-                    let top = CGFloat(row) * rowHeight
-                    guard case .commit(let index) = layout.rows[row].row else {
-                        // Lines run straight through rows of files and extras.
-                        for (lane, line) in lines.enumerated() {
-                            paths[line.color, default: Path()].addPath(vertical(lane, from: top, to: top + rowHeight))
-                        }
-                        continue
-                    }
-                    for (path, hue) in Self.lines(layout.graph[index], at: top, rowHeight: rowHeight, laneX: laneX, turn: turn, bend: bend) {
+                if case .commit(let index) = layout.rows[row].row {
+                    for (path, hue) in Self.lines(layout.graph[index], rowHeight: rowHeight, laneX: laneX, turn: turn, bend: bend) {
                         paths[hue, default: Path()].addPath(path)
+                    }
+                } else {
+                    // Lines run straight through rows of files and extras.
+                    for (lane, line) in layout.lines[row].enumerated() {
+                        paths[line.color, default: Path()].addPath(Path { path in
+                            path.move(to: CGPoint(x: laneX(lane), y: 0))
+                            path.addLine(to: CGPoint(x: laneX(lane), y: rowHeight))
+                        })
                     }
                 }
                 for (hue, path) in paths {
                     context.stroke(path, with: .color(hue.line), lineWidth: Self.lineWidth)
                 }
-                for (index, extra) in extras.enumerated() {
-                    guard let row = layout.extraRow[index], let lane = layout.extraLane[index],
-                          let anchorRow = layout.commitRow[extra.anchor], let anchor = layout.commitIndex[extra.anchor] else { continue }
+                for index in layout.dashes[row] {
+                    guard let extraRow = layout.extraRow[index], let lane = layout.extraLane[index],
+                          let anchorRow = layout.commitRow[extras[index].anchor], let anchor = layout.commitIndex[extras[index].anchor] else { continue }
                     // One color for everything on a commit, its line's; the node's shape tells files from a stash.
                     let color = layout.graph[anchor].color.line
-                    let center = CGPoint(x: laneX(lane), y: y(row))
-                    // Drawn out from the commit, so where two lines share the way in, their dashes fall on the same spots.
+                    let center = CGPoint(x: laneX(lane), y: y(extraRow))
+                    // Drawn out from the commit, so where two lines share the way in, their dashes fall on the same spots,
+                    // and whole in every row it crosses, so the dashes run on from row to row.
                     let commit = CGPoint(x: laneX(layout.graph[anchor].dot), y: y(anchorRow))
                     var path = Path()
                     path.move(to: commit)
@@ -421,65 +416,59 @@ struct RepositoryGraph: View {
                     context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: Self.lineWidth, dash: [3, 3]))
                 }
                 context.blendMode = .destinationOut
-                for (index, extra) in extras.enumerated() {
-                    guard let row = layout.extraRow[index], let lane = layout.extraLane[index] else { continue }
-                    let node = Self.extraNode(extra.kind, at: CGPoint(x: laneX(lane), y: y(row)))
+                switch layout.rows[row].row {
+                case .extra(let index):
+                    guard let lane = layout.extraLane[index] else { break }
+                    let node = Self.extraNode(extras[index].kind, at: CGPoint(x: laneX(lane), y: y(row)))
                     context.fill(node, with: .color(.black))
                     context.stroke(node, with: .color(.black), lineWidth: 4)
-                }
-                for (index, commit) in commits.enumerated() {
-                    guard let row = layout.commitRow[commit.fullHash] else { continue }
-                    let space: CGFloat = Self.isHead(commit) ? 8 : commit.parents.count > 1 ? 7 : 6
+                case .commit(let index):
+                    let space: CGFloat = Self.isHead(commits[index]) ? 8 : commits[index].parents.count > 1 ? 7 : 6
                     context.fill(Self.circle(CGPoint(x: laneX(layout.graph[index].dot), y: y(row)), space), with: .color(.black))
+                case .file, .note:
+                    break
                 }
-            }
-            for (index, extra) in extras.enumerated() {
-                guard let row = layout.extraRow[index], let lane = layout.extraLane[index],
-                      let anchor = layout.commitIndex[extra.anchor] else { continue }
-                let node = Self.extraNode(extra.kind, at: CGPoint(x: laneX(lane), y: y(row)))
-                context.stroke(node, with: .color(layout.graph[anchor].color.line), style: StrokeStyle(lineWidth: 1.5, dash: extra.kind == .uncommitted ? [2.5, 2] : []))
             }
             // Nodes sized as VS Code sizes them.
-            for (index, commit) in commits.enumerated() {
-                guard let row = layout.commitRow[commit.fullHash] else { continue }
+            switch layout.rows[row].row {
+            case .extra(let index):
+                guard let lane = layout.extraLane[index], let anchor = layout.commitIndex[extras[index].anchor] else { break }
+                let node = Self.extraNode(extras[index].kind, at: CGPoint(x: laneX(lane), y: y(row)))
+                context.stroke(node, with: .color(layout.graph[anchor].color.line), style: StrokeStyle(lineWidth: 1.5, dash: extras[index].kind == .uncommitted ? [2.5, 2] : []))
+            case .commit(let index):
                 let center = CGPoint(x: laneX(layout.graph[index].dot), y: y(row))
                 let color = layout.graph[index].color.line
-                if Self.isHead(commit) {
+                if Self.isHead(commits[index]) {
                     // The commit checked out: an open ring.
                     context.stroke(Self.circle(center, 5), with: .color(color), lineWidth: 2)
-                } else if commit.parents.count > 1 {
+                } else if commits[index].parents.count > 1 {
                     // A merge: a thin ring with a dot.
                     context.stroke(Self.circle(center, 4.5), with: .color(color), lineWidth: 1)
                     context.fill(Self.circle(center, 2), with: .color(color))
                 } else {
                     context.fill(Self.circle(center, 4), with: .color(color))
                 }
+            case .file, .note:
+                break
             }
         }
         .accessibilityHidden(true)
-    }
-
-    private func vertical(_ lane: Int, from top: CGFloat, to bottom: CGFloat) -> Path {
-        Path { path in
-            path.move(to: CGPoint(x: laneX(lane), y: top))
-            path.addLine(to: CGPoint(x: laneX(lane), y: bottom))
-        }
     }
 
     /// A commit's row, drawn as VS Code draws it: lines that go on run straight down or bend over into a lane
     /// freed on their left; lines that end turn in to the dot; the first parent's line leaves the dot straight
     /// down, and a merged branch's turns out to its own lane on the right.
     private static func lines(
-        _ row: GraphRow<Hue>, at top: CGFloat, rowHeight: CGFloat, laneX: (Int) -> CGFloat, turn: CGFloat, bend: CGFloat
+        _ row: GraphRow<Hue>, rowHeight: CGFloat, laneX: (Int) -> CGFloat, turn: CGFloat, bend: CGFloat
     ) -> [(Path, Hue)] {
-        let middle = top + rowHeight / 2
-        let bottom = top + rowHeight
+        let middle = rowHeight / 2
+        let bottom = rowHeight
         let dot = laneX(row.dot)
         var paths: [(Path, Hue)] = []
         for (lane, line) in row.input.enumerated() {
             let x = laneX(lane)
             var path = Path()
-            path.move(to: CGPoint(x: x, y: top))
+            path.move(to: CGPoint(x: x, y: 0))
             if let next = row.next[lane] {
                 let to = laneX(next)
                 if next != lane {
@@ -531,6 +520,16 @@ struct RepositoryGraph: View {
 
     private func laneX(_ lane: Int) -> CGFloat {
         Self.bandInset + 12 + CGFloat(max(0, lane)) * laneSpacing
+    }
+}
+
+/// Laying out a long history takes a frame, so a parent redrawn for its own reasons, such as the diff's divider
+/// being dragged, leaves the graph as it is. The bindings are observed on their own, and the closures never change.
+extension RepositoryGraph: Equatable {
+    static func == (one: Self, other: Self) -> Bool {
+        one.commits == other.commits && one.extras == other.extras && one.folders == other.folders
+            && one.baseRef == other.baseRef && one.highlighted == other.highlighted && one.openRow == other.openRow
+            && one.files == other.files && one.filesError == other.filesError && one.openFile == other.openFile
     }
 }
 
