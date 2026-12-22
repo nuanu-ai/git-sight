@@ -4,6 +4,15 @@
     <title>git-sight</title>
     <link>https://github.com/nuanu-ai/git-sight</link>
     <item>
+      <title>0.1.17</title>
+      <pubDate>Tue, 22 Dec 2026 07:10:25 +0000</pubDate>
+      <link>https://github.com/nuanu-ai/git-sight/releases/tag/v0.1.17</link>
+      <sparkle:version>329</sparkle:version>
+      <sparkle:shortVersionString>0.1.17</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/nuanu-ai/git-sight/releases/download/v0.1.17/GitSight-0.1.17.zip" type="application/octet-stream" sparkle:edSignature="PJNgQwx5qDLjAE+QqK6YQN0Y9YkrSQFO3kIyUjrPZvGjT9VxRXE6XRUDEHmqPZbPFHLpOaf+bD6nMVRapwMFAQ==" length="2920432" />
+    </item>
+    <item>
       <title>0.1.16</title>
       <pubDate>Mon, 21 Dec 2026 14:56:29 +0000</pubDate>
       <link>https://github.com/nuanu-ai/git-sight/releases/tag/v0.1.16</link>
