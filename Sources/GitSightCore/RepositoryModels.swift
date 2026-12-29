@@ -323,4 +323,10 @@ public struct RepositorySnapshot: Equatable {
         self.oldestUnsavedWork = oldestUnsavedWork
         self.severity = severity
     }
+
+    /// A commit's page on GitHub.
+    public func gitHubURL(ofCommit hash: String) -> URL? {
+        guard let remoteWebURL, remoteWebURL.host?.lowercased() == "github.com" else { return nil }
+        return remoteWebURL.appendingPathComponent("commit/\(hash)")
+    }
 }

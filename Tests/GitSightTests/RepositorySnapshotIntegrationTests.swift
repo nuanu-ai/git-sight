@@ -98,6 +98,34 @@ enum RepositorySnapshotIntegrationTests {
         }
     }
 
+    /// The link to a commit's page is made of the owner and the repository alone, whatever else the remote's URL
+    /// holds; a remote that names no such two leads to no page.
+    static func testACommitsGitHubPageIsBuiltFromOwnerAndRepository() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            let hash = String(repeating: "ab", count: 20)
+            let page = "https://github.com/team/my.app-2_x/commit/\(hash)"
+            try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com"])
+            for (remote, link) in [
+                ("git@github.com:team/my.app-2_x.git", page),
+                ("ssh://git@github.com:22/team/my.app-2_x", page),
+                ("https://token@GitHub.com/team/my.app-2_x.git", page),
+                ("http://github.com:8080/team/my.app-2_x.git/?tab=readme#top", page),
+                ("https://github.com/team", nil),
+                ("https://github.com/team/app/tree", nil),
+                ("https://github.com/team/..", nil),
+                ("https://github.com/team/.git", nil),
+                ("https://github.com/team%2Fgroup/app", nil),
+                ("https://github.com/team/app%3Fx=1", nil),
+                ("https://github.com.example.com/team/app", nil),
+                ("https://example.com/team/app", nil)
+            ] as [(String, String?)] {
+                try runGit(in: repositoryURL, ["remote", "set-url", "origin", remote])
+                let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+                try expectEqual(snapshot.gitHubURL(ofCommit: hash)?.absoluteString, link, "a commit's page from \(remote)")
+            }
+        }
+    }
+
     static func testEachBranchIsComparedWithItsOwnUpstream() throws {
         let rootURL = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
