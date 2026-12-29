@@ -324,9 +324,16 @@ public struct RepositorySnapshot: Equatable {
         self.severity = severity
     }
 
-    /// A commit's page on GitHub.
+    /// A commit's page on GitHub, built from the remote's owner and repository and nothing else in its URL; nil
+    /// when the remote names no such two there.
     public func gitHubURL(ofCommit hash: String) -> URL? {
         guard let remoteWebURL, remoteWebURL.host?.lowercased() == "github.com" else { return nil }
-        return remoteWebURL.appendingPathComponent("commit/\(hash)")
+        var names = remoteWebURL.path.split(separator: "/").map(String.init)
+        guard names.count == 2 else { return nil }
+        // The suffix is still there when a slash follows it.
+        if names[1].hasSuffix(".git") { names[1].removeLast(4) }
+        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._")
+        guard names.allSatisfy({ !["", ".", ".."].contains($0) && $0.allSatisfy(allowed.contains) }) else { return nil }
+        return URL(string: "https://github.com/\(names[0])/\(names[1])/commit/\(hash)")
     }
 }
