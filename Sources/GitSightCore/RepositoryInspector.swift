@@ -81,12 +81,18 @@ public struct RepositoryInspector {
             uncommittedLines(of: file, isNew: isNew, in: worktreeURL), of: file.path,
             before: isNew ? nil : image(of: file.path, in: "HEAD", repositoryURL: worktreeURL),
             // A file deleted from git may still be in the folder, listed once more as untracked.
-            after: file.status == "D" ? nil : ImageVersion(fileAt: worktreeURL.appendingPathComponent(file.path))
+            after: file.status == "D" ? nil : WorktreeFile.content(of: file.path, in: worktreeURL, limit: ImageVersion.byteLimit).map(ImageVersion.init)
         )
     }
 
     private func uncommittedLines(of file: CommitFileSnapshot, isNew: Bool, in worktreeURL: URL) throws -> FileDiff {
         guard !isNew else {
+            // git diff --no-index follows a link among the folders of the path.
+            guard WorktreeFile.url(of: file.path, in: worktreeURL) != nil else {
+                throw NSError(domain: "GitSight.RepositoryInspector", code: Int(ENOENT), userInfo: [
+                    NSLocalizedDescriptionKey: "The file is no longer in this worktree."
+                ])
+            }
             let arguments = ["diff"] + Self.diffOptions + ["--no-index", "--", "/dev/null", file.path]
             let result = try git.run(in: worktreeURL, arguments, config: filtersOff(in: worktreeURL))
             // --no-index exits with 1 when the files differ, which they always do here;

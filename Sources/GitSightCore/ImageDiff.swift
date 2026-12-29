@@ -31,15 +31,12 @@ public enum ImageVersion: Equatable {
 }
 
 extension ImageVersion {
-    /// The picture in a worktree's folder; nil where there is no file. A symbolic link is not followed:
-    /// git holds only its path, and its target may be anywhere on the disk.
-    init?(fileAt url: URL) throws {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
-        guard attributes[.type] as? FileAttributeType == .typeRegular, let size = attributes[.size] as? Int else {
-            self = .notAPicture
-            return
+    init(_ content: FileContent) {
+        switch content {
+        case .data(let data): self.init(data)
+        case .tooManyBytes(let bytes): self = .tooManyBytes(bytes)
+        case .notAFile: self = .notAPicture
         }
-        self = size > Self.byteLimit ? .tooManyBytes(size) : Self(try Data(contentsOf: url))
     }
 
     init(_ data: Data) {
