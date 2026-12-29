@@ -123,6 +123,17 @@ enum ImageDiffIntegrationTests {
             try expectEqual(added.lines.count, 4, "and its text is still there to read")
             try expectEqual(describe(try shown("lfs.png", picture(3, 2))), "LFS pointer -> 3x2", "a picture in the folder is shown beside the pointer git holds")
 
+            func untracked(_ data: Data) throws -> FileDiff {
+                try data.write(to: repositoryURL.appendingPathComponent("draft.png"))
+                return try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "?", path: "draft.png"), in: repositoryURL)
+            }
+            let draft = try untracked(pointer)
+            try expectEqual(describe(draft), "none -> LFS pointer", "a pointer git does not have yet is named as one")
+            try expectEqual(draft.lines.count, 4, "with its text")
+            let long = try untracked(Data((String(repeating: "a", count: 999_999) + "\n").utf8) + Data(repeating: UInt8(ascii: "b"), count: 6_000_000))
+            try expectEqual(long.lines.map(\.text.utf8.count), [13, 999_999], "a long text named like a picture is cut like any other")
+            try expectEqual(long.isTruncated, true, "and says so")
+
             let text = try shown("text.png", Data("other text\n".utf8))
             try expectEqual(describe(text), "no pictures", "text named like a picture is no picture")
             try expectEqual(text.lines.filter { $0.kind == .added }.map(\.text), ["other text"], "its lines are compared as before")

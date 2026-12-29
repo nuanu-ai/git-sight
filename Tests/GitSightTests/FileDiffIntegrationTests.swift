@@ -88,6 +88,40 @@ enum FileDiffIntegrationTests {
             try check(try inspector.diff(of: "dump.sql", in: inspector.history(of: ["HEAD"], in: repositoryURL)[0], repositoryURL: repositoryURL), "a commit's diff")
             try write("b")
             try check(try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "M", path: "dump.sql"), in: repositoryURL), "an edited file's diff")
+
+            // The 5 MB hold what is shown, not what the file has: its one line, "@@ -0,0 +1 @@", a "+" and two line ends.
+            func new(_ data: Data) throws -> FileDiff {
+                try data.write(to: repositoryURL.appendingPathComponent("new.txt"))
+                return try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "?", path: "new.txt"), in: repositoryURL)
+            }
+            for (length, isShown) in [(4_999_984, true), (4_999_985, false), (4_999_999, false)] {
+                let diff = try new(Data(repeating: UInt8(ascii: "a"), count: length))
+                try expectEqual(diff.lines.last?.text.utf8.count, isShown ? length : nil, "a line of \(length) bytes is \(isShown ? "shown" : "left out")")
+                try expectEqual(diff.isTruncated, !isShown, "and the diff says whether it is all there")
+            }
+            // Read only as far as it is shown, so the header counts the lines under it.
+            let blank = try new(Data(repeating: UInt8(ascii: "\n"), count: 4_999_999))
+            try expectEqual(blank.lines.count, 5000, "millions of empty lines are cut at the limit")
+            try expectEqual(blank.lines.first?.text, "@@ -0,0 +1,4999 @@", "and the rest is not counted")
+            try expectEqual(blank.isTruncated, true, "and the diff says there is more")
+        }
+    }
+
+    /// A run of changes with no room left for a line of it is left out, header and all.
+    static func testADiffCutAtItsLimitEndsWithALine() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            let fileURL = repositoryURL.appendingPathComponent("long.txt")
+            func write(_ lines: [String]) throws { try (lines.joined(separator: "\n") + "\n").write(to: fileURL, atomically: true, encoding: .utf8) }
+            let lines = (1...100).map { "line \($0)" }
+            try write(lines)
+            try runGit(in: repositoryURL, ["add", "long.txt"])
+            try runGit(in: repositoryURL, ["commit", "-m", "Long"])
+            // The first run takes 4999 rows: its header, the new lines and three around them. The second starts at the 5000th.
+            try write((1...4995).map { "new \($0)" } + lines.prefix(49) + ["edited"] + lines.dropFirst(50))
+            let diff = try RepositoryInspector().uncommittedDiff(of: CommitFileSnapshot(status: "M", path: "long.txt"), in: repositoryURL)
+            try expectEqual(diff.lines.last, DiffLine(kind: .context, oldLine: 3, newLine: 4998, text: "line 3"), "the diff ends with a line of the first run")
+            try expectEqual(diff.lines.count, 4999, "which is whole")
+            try expectEqual(diff.isTruncated, true, "and the diff says there is more")
         }
     }
 

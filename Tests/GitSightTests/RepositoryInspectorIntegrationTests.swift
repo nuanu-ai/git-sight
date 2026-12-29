@@ -210,7 +210,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a branch named with a leading accent is read", NameIntegrationTests.testABranchNamedWithALeadingAccentIsRead),
             ("branches that look alike stay apart", NameIntegrationTests.testBranchesThatLookAlikeStayApart),
             ("files that look alike stay apart", NameIntegrationTests.testFilesThatLookAlikeStayApart),
-            ("a remote is rewritten as git rewrites it", RepositorySnapshotIntegrationTests.testARemoteIsRewrittenAsGitRewritesIt)
+            ("a remote is rewritten as git rewrites it", RepositorySnapshotIntegrationTests.testARemoteIsRewrittenAsGitRewritesIt),
+            ("a diff cut at its limit ends with a line", FileDiffIntegrationTests.testADiffCutAtItsLimitEndsWithALine)
         ] {
             await run(name: name, test, failures: &failures)
         }

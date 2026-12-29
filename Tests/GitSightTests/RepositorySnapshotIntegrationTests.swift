@@ -106,6 +106,8 @@ enum RepositorySnapshotIntegrationTests {
                 ("@", nil), ("folder@", nil), ("@:", nil), ("git@:team/app", nil), (":", nil), ("github.com:", nil),
                 ("../folder/with:colon", nil), ("/folder/a@b:c", nil), ("a b:team/app", nil), ("[::1]:team/app", nil), ("git://example.com/team/app.git", nil),
                 ("https:///team/app", nil), ("file:///folder/app.git", nil),
+                // A Windows drive, which git on a Mac has no use for.
+                ("C:\\src\\repo.git", nil), ("C:/code/project.git", nil),
                 // An accent after a mark, which Swift joins to it.
                 ("folder/\u{301}a@example.com:team/app", nil), ("https://\u{301}example.com/team/app", nil),
                 ("git@example.com:\u{301}team/a:b", "https://example.com/%CC%81team/a:b"),
