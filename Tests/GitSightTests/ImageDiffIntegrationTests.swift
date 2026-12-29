@@ -147,11 +147,21 @@ enum ImageDiffIntegrationTests {
             try picture(3, 2).write(to: fileURL)
             try commitAll(in: repositoryURL)
             // A whole picture with bytes after its end, as readers allow, so only its size stands in the way.
-            let heavy = picture(5, 4) + Data(count: ImageVersion.byteLimit)
+            let heavy = picture(5, 4) + Data(count: 20_000_000)
             try expectEqual(describe(try uncommitted(heavy)), "3x2 -> \(heavy.count) bytes", "a file over the limit in the folder is only measured")
             try commitAll(in: repositoryURL)
             let commit = try inspector.history(of: ["HEAD"], in: repositoryURL)[0]
             try expectEqual(describe(try inspector.diff(of: "logo.png", in: commit, repositoryURL: repositoryURL)), "3x2 -> \(heavy.count) bytes", "and so is one in git")
+
+            // Text by a picture's name: comparing it line by line is the work the limit is there to avoid.
+            let text = Data("text\n".utf8 + Array(repeating: UInt8(ascii: "a"), count: 19_999_995))
+            func untracked(_ data: Data) throws -> FileDiff {
+                try data.write(to: repositoryURL.appendingPathComponent("text.png"))
+                return try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "?", path: "text.png"), in: repositoryURL)
+            }
+            let (within, over) = (try untracked(text), try untracked(text + Data("a".utf8)))
+            try expectEqual([describe(within), describe(over)], ["no pictures", "none -> 20000001 bytes"], "a file of 20 million bytes is read, and one of a byte more is measured")
+            try expectEqual([within.lines.isEmpty, over.lines.isEmpty], [false, true], "text within the limit is compared, and a file over it is not")
 
             // A BMP of a few bytes whose header says 20000 by 20000 pixels, as a picture made to exhaust memory has it.
             var bomb = Data("BM".utf8)
@@ -165,12 +175,21 @@ enum ImageDiffIntegrationTests {
                 throw TestFailure(description: "a wide picture is shown")
             }
             try expectEqual([width, height, bytes], [4000, 10, picture(4000, 10).count], "a wide picture keeps its own size in words")
-            try expectEqual(image.width < width, true, "and is scaled down in memory")
+            try expectEqual([image.width, image.height], [3072, 8], "and is scaled down in memory")
+            guard case .picture(let tall, 10, 4000, _)? = try uncommitted(picture(10, 4000)).images?.after else {
+                throw TestFailure(description: "a tall picture is shown")
+            }
+            try expectEqual(tall.height <= 3072, true, "by its longer side")
             // A camera stores a portrait photo lying on its side and notes which way is up.
             guard case .picture(let photo, 20, 40, _)? = try uncommitted(picture(40, 20, type: "public.jpeg", orientation: 6)).images?.after else {
                 throw TestFailure(description: "a photo's size is given the way it is shown")
             }
             try expectEqual([photo.width, photo.height], [20, 40], "a photo is turned the right way up and never scaled up")
+            // A phone's HEIC may hold several pictures and names the one to show, here the second.
+            guard case .picture(let primary, 128, 96, _)? = try uncommitted(picture(128, 96, type: "public.heic", after: (64, 32))).images?.after else {
+                throw TestFailure(description: "a HEIC's size is its primary picture's")
+            }
+            try expectEqual([primary.width, primary.height], [128, 96], "and so is the picture shown")
         }
     }
 
@@ -272,16 +291,24 @@ enum ImageDiffIntegrationTests {
         try runGit(in: repositoryURL, ["commit", "-m", "Pictures"])
     }
 
-    /// A real picture file, told apart in a test by its size in pixels.
-    private static func picture(_ width: Int, _ height: Int, type: String = "public.png", orientation: Int = 1) -> Data {
-        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        for x in 0..<width {
-            context.setFillColor(red: CGFloat(x % 7) / 7, green: CGFloat(x % 5) / 5, blue: 0.5, alpha: 1)
-            context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+    /// A real picture file, told apart in a test by its size in pixels. With `other`, the file holds a picture of
+    /// that size first and names this one as the one to show.
+    private static func picture(_ width: Int, _ height: Int, type: String = "public.png", orientation: Int = 1, after other: (width: Int, height: Int)? = nil) -> Data {
+        func image(_ width: Int, _ height: Int) -> CGImage {
+            let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            for x in 0..<width {
+                context.setFillColor(red: CGFloat(x % 7) / 7, green: CGFloat(x % 5) / 5, blue: 0.5, alpha: 1)
+                context.fill(CGRect(x: x, y: 0, width: 1, height: height))
+            }
+            return context.makeImage()!
         }
         let data = NSMutableData()
-        let destination = CGImageDestinationCreateWithData(data, type as CFString, 1, nil)!
-        CGImageDestinationAddImage(destination, context.makeImage()!, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        let destination = CGImageDestinationCreateWithData(data, type as CFString, other == nil ? 1 : 2, nil)!
+        if let other {
+            CGImageDestinationSetProperties(destination, [kCGImagePropertyPrimaryImage: 1] as CFDictionary)
+            CGImageDestinationAddImage(destination, image(other.width, other.height), nil)
+        }
+        CGImageDestinationAddImage(destination, image(width, height), [kCGImagePropertyOrientation: orientation] as CFDictionary)
         CGImageDestinationFinalize(destination)
         return data as Data
     }

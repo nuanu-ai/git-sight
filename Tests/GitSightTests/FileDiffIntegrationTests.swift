@@ -66,6 +66,31 @@ enum FileDiffIntegrationTests {
         try expectEqual(huge.isTruncated, true, "a cut diff says so")
     }
 
+    /// A diff is read no further than a side pane can use, whatever its lines are like: a minified file or a
+    /// database dump has few of them, each huge.
+    static func testAHugeDiffIsReadOnlySoFar() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            let inspector = RepositoryInspector()
+            let fileURL = repositoryURL.appendingPathComponent("dump.sql")
+            func write(_ letter: String) throws {
+                try Array(repeating: String(repeating: letter, count: 1_000_000), count: 12).joined(separator: "\n").write(to: fileURL, atomically: true, encoding: .utf8)
+            }
+            func check(_ diff: FileDiff, _ what: String) throws {
+                try expectEqual(diff.isTruncated, true, "\(what) says it was cut")
+                try expectEqual(diff.lines.reduce(0) { $0 + $1.text.utf8.count } <= 5_000_000, true, "\(what) holds at most 5 MB")
+                try expectEqual(diff.lines.contains { $0.text.utf8.count == 1_000_000 }, true, "\(what) shows what was read")
+            }
+            let untracked = CommitFileSnapshot(status: "?", path: "dump.sql")
+            try write("a")
+            try check(try inspector.uncommittedDiff(of: untracked, in: repositoryURL), "an untracked file's diff")
+            try runGit(in: repositoryURL, ["add", "dump.sql"])
+            try runGit(in: repositoryURL, ["commit", "-m", "Dump"])
+            try check(try inspector.diff(of: "dump.sql", in: inspector.history(of: ["HEAD"], in: repositoryURL)[0], repositoryURL: repositoryURL), "a commit's diff")
+            try write("b")
+            try check(try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "M", path: "dump.sql"), in: repositoryURL), "an edited file's diff")
+        }
+    }
+
     /// Files as they come: Windows line endings, no final newline, names that look like globs,
     /// a root commit under log.showRoot=false, a nested repository nobody added.
     static func testDiffsReadAnyFileAsGitStoresIt() throws {
