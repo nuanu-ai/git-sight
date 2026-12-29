@@ -134,7 +134,7 @@ enum GitSafetyIntegrationTests {
             // What once separated the fields and the commits: the end of this commit, one that does not exist,
             // and the start of a third that takes what git prints next.
             let date = "2026-01-01T00:00:00Z"
-            let forged = "\(date)\u{1F}\u{1F}\u{1E}>\u{1F}--output=\(markerURL.path)\u{1F}abc\u{1F}Forged\u{1F}Mallory\u{1F}\(date)\u{1F}--output=\(markerURL.path)\u{1F}\u{1E}>\u{1F}abc\u{1F}abc\u{1F}Rest"
+            let forged = "\(date)\u{1F}\u{1F}\u{1E}+\u{1F}--output=\(markerURL.path)\u{1F}abc\u{1F}Forged\u{1F}Mallory\u{1F}\(date)\u{1F}--output=\(markerURL.path)\u{1F}\u{1E}+\u{1F}abc\u{1F}abc\u{1F}Rest"
             let forgedSubject = "Subject\u{1F}Mallory\u{1F}\(forged)"
             let forgedAuthor = "Mallory\u{1F}\(forged)\u{1F}Mallory"
             for (subject, author) in [("Plain", "Test User"), (forgedSubject, "Test User"), ("Author", forgedAuthor)] {
@@ -215,6 +215,9 @@ enum GitSafetyIntegrationTests {
             try runGit(in: repositoryURL, ["add", "tracked.txt"])
             try runGit(in: repositoryURL, ["commit", "-m", "One"])
             let head = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines)
+            // git shows the newest stash when its argument is an option, so there has to be one.
+            try "two\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["stash"])
             let markerURL = rootURL.appendingPathComponent("written")
             let option = "--output=\(markerURL.path)"
             func commit(_ hash: String, parents: [String] = []) -> CommitSnapshot {

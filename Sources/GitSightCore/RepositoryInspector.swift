@@ -57,7 +57,7 @@ public struct RepositoryInspector {
     public func changedFiles(in repositoryURL: URL, commit: CommitSnapshot) throws -> [CommitFileSnapshot] {
         try nameStatus(in: repositoryURL, [
             "diff-tree", "--no-commit-id", "--name-status", "-r", "--root", "--no-renames", "--diff-merges=first-parent",
-            "--format=", "-z", commit.fullHash
+            "--format=", "-z", Self.revision(commit.fullHash)
         ])
     }
 
@@ -69,7 +69,7 @@ public struct RepositoryInspector {
 
     /// How one file changed in a commit, against its first parent, as its file list counts it.
     public func diff(of path: String, in commit: CommitSnapshot, repositoryURL: URL) throws -> FileDiff {
-        try shownDiff(of: path, in: commit.fullHash, parent: commit.parents.first, repositoryURL: repositoryURL)
+        try shownDiff(of: path, in: Self.revision(commit.fullHash), parent: commit.parents.first.map(Self.revision), repositoryURL: repositoryURL)
     }
 
     /// How one uncommitted file differs from HEAD; an untracked file is all new.
@@ -101,6 +101,7 @@ public struct RepositoryInspector {
     /// How one file in a stash differs from the commit it was stashed on.
     /// Untracked files live in the stash's third parent, a commit of their own.
     public func stashDiff(of file: CommitFileSnapshot, stash: String, in repositoryURL: URL) throws -> FileDiff {
+        let stash = try Self.revision(stash)
         let untracked = try git.optionalOutput(in: repositoryURL, ["rev-parse", "--verify", "--quiet", "\(stash)^3:\(file.path)"]) != nil
         return try shownDiff(of: file.path, in: untracked ? "\(stash)^3" : stash, parent: untracked ? nil : "\(stash)^1", repositoryURL: repositoryURL)
     }
@@ -201,7 +202,7 @@ public struct RepositoryInspector {
     /// Files a stash holds, including the untracked ones it saved.
     public func stashFiles(in repositoryURL: URL, stash: String) throws -> [CommitFileSnapshot] {
         try nameStatus(in: repositoryURL, [
-            "stash", "show", "--include-untracked", "--name-status", "--no-renames", "-z", stash
+            "stash", "show", "--include-untracked", "--name-status", "--no-renames", "-z", Self.revision(stash)
         ])
     }
 
@@ -294,21 +295,23 @@ public struct RepositoryInspector {
     /// `limit` of them. By date, a branch that merged main stays beside it; listed whole, it left a line open for each merge.
     /// Boundary commits mark where the range starts, e.g. what the server already has.
     public func history(in repositoryURL: URL, revisions: [String], limit: Int = historyPage) throws -> [CommitSnapshot] {
-        let format = "%m%x1F%H%x1F%h%x1F%s%x1F%an%x1F%cI%x1F%P%x1F%D%x1E"
+        let format = "%m%x00%H%x00%h%x00%s%x00%an%x00%cI%x00%P%x00%D%x00"
         // "--" keeps a file named like a revision, e.g. HEAD, from making git log ambiguous.
         let output = try git.output(in: repositoryURL, [
             "log", "--date-order", "--boundary", "--decorate=full", "-n", String(limit), "--date=iso-strict", "--pretty=format:\(format)"
-        ] + revisions + ["--"])
-        var commits = try Self.records(output).map { record in
-            let fields = Self.fields(record)
-            guard fields.count >= 8, let date = Self.date(from: fields[5]) else { throw Self.parseError(record) }
+        ] + revisions.map { Self.revisionOptions.contains($0) ? $0 : try Self.revision($0) } + ["--"])
+        var commits = try Self.records(output, fields: 8).map { fields in
+            let parents = fields[6].split(separator: " ").map(String.init)
+            guard ([fields[1]] + parents).allSatisfy(Self.isHash), let date = Self.date(from: fields[5]) else {
+                throw Self.parseError(fields.joined(separator: " "))
+            }
             return CommitSnapshot(
                 fullHash: fields[1],
                 shortHash: fields[2],
                 subject: fields[3],
                 author: fields[4],
                 date: date,
-                parents: fields[6].split(whereSeparator: \.isWhitespace).map(String.init),
+                parents: parents,
                 refs: Self.refs(fields[7]),
                 isBoundary: fields[0] == "-"
             )
@@ -322,7 +325,7 @@ public struct RepositoryInspector {
 
     /// A commit's whole message; the history has only its first line.
     public func message(of commit: CommitSnapshot, in repositoryURL: URL) throws -> String {
-        try git.output(in: repositoryURL, ["log", "-1", "--format=%B", commit.fullHash, "--"]).trimmingCharacters(in: .newlines)
+        try git.output(in: repositoryURL, ["log", "-1", "--format=%B", Self.revision(commit.fullHash), "--"]).trimmingCharacters(in: .newlines)
     }
 
     /// The whole history behind `tips`, with commits that no remote branch holds marked.
@@ -372,12 +375,13 @@ public struct RepositoryInspector {
                 index == 0 || Self.isCheckedOut(entry.path) ? entry.branch.map { "refs/heads/\($0)" } : nil
             }
             // for-each-ref lists only branches that exist: one started with --orphan has no commits yet.
-            let listed = checkedOut.isEmpty ? [] : try git.output(in: repositoryURL, ["for-each-ref", "--format=%(refname)%09%(upstream)"] + checkedOut)
-                .split(separator: "\n").map { $0.split(separator: "\t", omittingEmptySubsequences: false).map(String.init) }
-            let lines = listed.compactMap { $0.count > 1 && !$0[1].isEmpty ? $0[1] : nil } + (base.map { [$0] } ?? [])
+            let listed = checkedOut.isEmpty ? "" : try git.output(in: repositoryURL, ["for-each-ref", "--format=%(refname)%00%(upstream)%00"] + checkedOut)
+            let branches = try Self.records(listed, fields: 2)
+            // The fetch rule in the config names an upstream, and may give it any name; a branch's starts with refs/.
+            let lines = branches.map { $0[1] }.filter { $0.hasPrefix("refs/") } + (base.map { [$0] } ?? [])
             // An upstream deleted on the server names nothing; git skips it rather than fail. A line on this Mac,
             // a local base or upstream, is a tip too, so its commits the server lacks are marked.
-            tips = head + listed.map { $0[0] } + detached.map(\.head) + stashBases
+            tips = head + branches.map { $0[0] } + detached.map(\.head) + stashBases
                 + ["--ignore-missing"] + lines.filter { $0.hasPrefix("refs/heads/") }
             others = lines.filter { !$0.hasPrefix("refs/heads/") }
         }
@@ -496,6 +500,7 @@ public struct RepositoryInspector {
                 path = String(line.dropFirst("worktree ".count))
             } else if line.hasPrefix("HEAD ") {
                 head = String(line.dropFirst("HEAD ".count))
+                guard head.map(Self.isHash) == true else { throw Self.parseError(String(line)) }
             } else if line.hasPrefix("branch refs/heads/") {
                 branch = String(line.dropFirst("branch refs/heads/".count))
             } else if line == "bare" {
@@ -565,20 +570,16 @@ public struct RepositoryInspector {
         let remoteRefs = ["upstream", "origin"].flatMap { remote in
             (["HEAD", "main", "master"] + Self.integrationNames).map { "refs/remotes/\(remote)/\($0)" }
         }
-        let format = "%(refname)%1F%(objectname)%1F%(symref)%1F%(HEAD)%1F%(upstream:short)%1F%(committerdate:iso-strict)%1F%(upstream:track)%1F%(upstream)%1E"
+        let format = "%(refname)%00%(objectname)%00%(symref)%00%(HEAD)%00%(upstream:short)%00%(committerdate:iso-strict)%00%(upstream:track)%00%(upstream)%00"
         let output = try git.output(in: repositoryURL, ["for-each-ref", "--sort=refname", "--format=\(format)", "refs/heads", "refs/stash"] + remoteRefs)
-        let records = try Self.records(output).map { record in
-            let fields = Self.fields(record)
-            guard fields.count >= 8 else { throw Self.parseError(record) }
-            return fields
-        }
+        let records = try Self.records(output, fields: 8)
         let listed = Dictionary(records.map { ($0[0], $0) }) { first, _ in first }
         // The server's default branch as the clone recorded it, else its main or master, else a local main
         // or master. A fork's work lands in the repository it was forked from, so upstream goes before origin.
         var bases: [(ref: String, commit: String)] = []
         for remote in ["upstream", "origin"] {
-            // for-each-ref leaves out a HEAD that points at no ref.
-            if let head = listed["refs/remotes/\(remote)/HEAD"], !head[2].isEmpty { bases.append((head[2], head[1])) }
+            // for-each-ref leaves out a HEAD that points at no ref. One written by hand may point outside refs/, at no branch.
+            if let head = listed["refs/remotes/\(remote)/HEAD"], head[2].hasPrefix("refs/") { bases.append((head[2], head[1])) }
             bases += ["main", "master"].compactMap { listed["refs/remotes/\(remote)/\($0)"].map { ($0[0], $0[1]) } }
         }
         bases += ["main", "master"].compactMap { listed["refs/heads/\($0)"].map { ($0[0], $0[1]) } }
@@ -1049,15 +1050,31 @@ public struct RepositoryInspector {
         path.hasSuffix(".git") ? String(path.dropLast(4)) : path
     }
 
-    private static func records(_ output: String) -> [String] {
-        output.split(separator: "\u{1E}").compactMap {
-            let record = $0.trimmingCharacters(in: .newlines)
-            return record.isEmpty ? nil : record
+    /// Reads output printed as `count` values to a record, each ending in NUL, and a newline between records.
+    /// Commit text and config values may hold any other byte, so nothing else separates them.
+    private static func records(_ output: String, fields count: Int) throws -> [[String]] {
+        let values = output.split(separator: "\0", omittingEmptySubsequences: false).dropLast()
+        guard values.count.isMultiple(of: count) else { throw parseError(output) }
+        return stride(from: values.startIndex, to: values.endIndex, by: count).map { start in
+            var fields = values[start..<(start + count)].map(String.init)
+            if fields[0].hasPrefix("\n") { fields[0].removeFirst() }
+            return fields
         }
     }
 
-    private static func fields(_ record: String) -> [String] {
-        record.split(separator: "\u{1F}", omittingEmptySubsequences: false).map(String.init)
+    /// What `history` takes besides revisions.
+    private static let revisionOptions: Set = ["--all", "--branches", "--remotes", "--tags", "--not", "--ignore-missing"]
+
+    /// A hash, ref or stash as an argument of git. git reads one that starts with a dash as an option, and
+    /// `--output=<path>` writes a file, so such a name goes no further.
+    private static func revision(_ name: String) throws -> String {
+        guard !name.isEmpty, !name.hasPrefix("-") else { throw parseError(name) }
+        return name
+    }
+
+    /// Whether `text` is a commit's full hash, SHA-1 or SHA-256.
+    private static func isHash(_ text: String) -> Bool {
+        [40, 64].contains(text.utf8.count) && text.utf8.allSatisfy { $0 < 128 && Character(UnicodeScalar($0)).isHexDigit }
     }
 
     private static func date(from string: String) -> Date? {
