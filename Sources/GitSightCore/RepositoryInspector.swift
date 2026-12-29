@@ -322,7 +322,7 @@ public struct RepositoryInspector {
 
     /// A commit's whole message; the history has only its first line.
     public func message(of commit: CommitSnapshot, in repositoryURL: URL) throws -> String {
-        commit.subject
+        try git.output(in: repositoryURL, ["log", "-1", "--format=%B", commit.fullHash, "--"]).trimmingCharacters(in: .newlines)
     }
 
     /// The whole history behind `tips`, with commits that no remote branch holds marked.
