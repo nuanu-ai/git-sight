@@ -43,9 +43,9 @@ public enum ImageVersion: Equatable {
 extension ImageVersion {
     init(_ content: FileContent) throws {
         switch content {
-        case .data(let data): try self.init(data)
+        case .data(let data), .start(let data): try self.init(data)
         case .tooManyBytes(let bytes): self = .tooManyBytes(bytes)
-        case .notAFile: self = .notAPicture
+        case .link, .notAFile: self = .notAPicture
         }
     }
 

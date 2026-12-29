@@ -91,6 +91,8 @@ struct DiffPane: View {
     private func text(_ diff: FileDiff) -> some View {
         if diff.isBinary {
             ContentUnavailableView("Binary file", systemImage: "doc", description: Text("There are no lines to compare."))
+        } else if diff.lines.isEmpty, diff.isTruncated {
+            ContentUnavailableView("Too large to show", systemImage: "doc", description: Text("The first line alone is over 5 MB."))
         } else if diff.lines.isEmpty {
             ContentUnavailableView("The text is the same", systemImage: "doc", description: Text("Only the file's permissions or mode changed."))
         } else {
@@ -208,7 +210,8 @@ private struct DiffLines: View {
                         .background(background(line.kind))
                 }
                 if diff.isTruncated {
-                    Text("Showing the first \(diff.lines.count) lines")
+                    // Fewer lines than the limit means that their size was what cut the diff.
+                    Text(diff.lines.count < RepositoryInspector.diffLineLimit ? "The rest is too large to show" : "Showing the first \(diff.lines.count) lines")
                         .foregroundStyle(.secondary)
                         .padding(12)
                 }

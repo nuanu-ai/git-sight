@@ -12,9 +12,10 @@ public enum WorktreeFile {
         return fstatat(folder, name, &info, AT_SYMLINK_NOFOLLOW) == 0 ? worktreeURL.appendingPathComponent(path) : nil
     }
 
-    /// What the file holds, or its size when that is over `limit`; nil where there is no file. The file is opened
+    /// What the file holds; nil where there is no file. Of one over `limit` bytes, its size, or its start for a
+    /// caller that has a use for that. The file is opened
     /// once and measured and read by that handle, so one put in its place meanwhile is not read instead.
-    static func content(of path: String, in worktreeURL: URL, limit: Int) throws -> FileContent? {
+    static func content(of path: String, in worktreeURL: URL, limit: Int, orStart: Bool = false) throws -> FileContent? {
         try Task.checkCancellation()
         guard let (folder, name) = openFolder(of: path, in: worktreeURL) else { return nil }
         defer { close(folder) }
@@ -23,17 +24,21 @@ public enum WorktreeFile {
         guard file >= 0 else {
             switch errno {
             case ENOENT: return nil
-            case ELOOP: return .notAFile
+            case ELOOP:
+                var target = [UInt8](repeating: 0, count: Int(PATH_MAX))
+                let count = readlinkat(folder, name, &target, target.count)
+                return count >= 0 ? .link(Data(target.prefix(count))) : .notAFile
             default: throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
             }
         }
         let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
         var info = stat()
         guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return .notAFile }
-        guard info.st_size <= limit else { return .tooManyBytes(Int(info.st_size)) }
+        guard info.st_size <= limit || orStart else { return .tooManyBytes(Int(info.st_size)) }
         // One byte more than the limit tells a file that grew since it was measured.
         let data = try handle.read(upToCount: limit + 1) ?? Data()
-        return data.count > limit ? .tooManyBytes(data.count) : .data(data)
+        guard data.count > limit else { return .data(data) }
+        return orStart ? .start(data.prefix(limit)) : .tooManyBytes(data.count)
     }
 
     /// The folder a file is in, open, and the file's name there. nil where a step is a link or leads up.
@@ -55,7 +60,11 @@ public enum WorktreeFile {
 /// What a file holds, read no further than a limit.
 enum FileContent {
     case data(Data)
+    /// As much of a larger file as the limit allows.
+    case start(Data)
     case tooManyBytes(Int)
-    /// A folder, a symbolic link or a submodule.
+    /// A symbolic link in a worktree, as the path it holds.
+    case link(Data)
+    /// A folder, a pipe or a submodule.
     case notAFile
 }
