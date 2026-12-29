@@ -198,7 +198,8 @@ private struct PlaceList: View {
                     .fontWeight(.semibold)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .textSelection(.enabled)
+                    // Not selectable: selectable text answers a right click with a menu of its own.
+                    .contextMenu { RepositoryActions(repository: repository) }
                 Spacer(minLength: 8)
                 if repository.hasFindings {
                     CopyButton(model: model, id: repository.path.path,
@@ -414,15 +415,18 @@ private struct PlaceRow: View {
 
     var body: some View {
         let (id, selected, lead) = (place.id, model.selectedListID == place.id, place.lead(now: now))
-        if let worktree = place.worktree {
-            ListRow(id: id, selected: selected, lead: lead, now: now, action: { model.select(place) }) {
-                firstLine
-            } second: {
-                secondLine(worktree)
+        Group {
+            if let worktree = place.worktree {
+                ListRow(id: id, selected: selected, lead: lead, now: now, action: { model.select(place) }) {
+                    firstLine
+                } second: {
+                    secondLine(worktree)
+                }
+            } else {
+                ListRow(id: id, selected: selected, lead: lead, now: now, action: { model.select(place) }) { firstLine }
             }
-        } else {
-            ListRow(id: id, selected: selected, lead: lead, now: now, action: { model.select(place) }) { firstLine }
         }
+        .contextMenu { PlaceActions(model: model, repository: repository, place: place) }
     }
 
     @ViewBuilder
@@ -544,6 +548,7 @@ private struct StashRow: View {
                     .fixedSize()
             }
         }
+        .contextMenu { StashActions(model: model, hash: piece.stash?.hash ?? "") }
     }
 }
 
@@ -662,7 +667,7 @@ private struct GraphPane: View {
                         .frame(height: model.diffFile == nil ? geometry.size.height : geometry.size.height * (1 - diffFraction))
                     if let file = model.diffFile {
                         PaneDivider(fraction: $diffFraction, height: geometry.size.height)
-                        DiffPane(file: file, diff: model.fileDiff, error: model.fileDiffError, close: model.closeDiff)
+                        DiffPane(file: file, diff: model.fileDiff, error: model.fileDiffError, actions: FileActions(model: model, file: file), close: model.closeDiff)
                     }
                 }
             }
@@ -684,6 +689,7 @@ private struct GraphPane: View {
                 ContentUnavailableView("Couldn't read the history", systemImage: "exclamationmark.triangle", description: Text(error))
             } else if let commits = model.history {
                 RepositoryGraph(
+                    model: model,
                     commits: commits,
                     extras: extras,
                     folders: folders,

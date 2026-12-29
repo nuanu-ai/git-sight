@@ -16,6 +16,8 @@ struct GraphExtra: Equatable {
 /// Every branch of a repository on fixed-height rows, drawn the way VS Code's Source Control graph draws them,
 /// with uncommitted work and stashes on rows of their own. Clicking a row lists its files right under it.
 struct RepositoryGraph: View {
+    /// For the rows' context menus, which read it when they open.
+    let model: WorkspaceModel
     let commits: [CommitSnapshot]
     let extras: [GraphExtra]
     /// Worktree folders by the commit their branch is at, shown as labels next to the branch.
@@ -317,6 +319,7 @@ struct RepositoryGraph: View {
                 .padding(.leading, indent)
                 .contentShape(Rectangle())
                 .onTapGesture { onToggle(.commit(commit.fullHash)) }
+                .contextMenu { CommitActions(model: model, commit: commit) }
         case .extra(let index):
             let extra = extras[index]
             HStack(spacing: 6) {
@@ -333,6 +336,13 @@ struct RepositoryGraph: View {
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
             .onTapGesture { onToggle(extra.id) }
+            .contextMenu {
+                switch extra.id {
+                case .uncommitted(let worktree): FolderActions(url: worktree)
+                case .stash(let hash): StashActions(model: model, hash: hash)
+                case .commit: EmptyView()
+                }
+            }
         case .file(let file):
             FileRow(file: file)
                 .padding(.leading, indent + 18)
@@ -345,6 +355,10 @@ struct RepositoryGraph: View {
                 )
                 .contentShape(Rectangle())
                 .onTapGesture { onOpenFile(file) }
+                // The menu opens anywhere in the row, over the gap between two files too.
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .contextMenu { FileActions(model: model, file: file) }
         case .note(let text):
             HStack {
                 if let text {
@@ -541,7 +555,7 @@ struct RepositoryGraph: View {
 /// being dragged, leaves the graph as it is. The bindings are observed on their own, and the closures never change.
 extension RepositoryGraph: Equatable {
     static func == (one: Self, other: Self) -> Bool {
-        one.commits == other.commits && one.extras == other.extras && one.folders == other.folders
+        one.model === other.model && one.commits == other.commits && one.extras == other.extras && one.folders == other.folders
             && one.baseRef == other.baseRef && one.highlighted == other.highlighted && one.openRow == other.openRow
             && one.files == other.files && one.filesError == other.filesError && one.openFile == other.openFile
     }

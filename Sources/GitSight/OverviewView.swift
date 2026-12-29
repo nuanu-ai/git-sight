@@ -321,6 +321,7 @@ private struct OverviewRow: View {
         .contentShape(Rectangle())
         .hoverID(hoverID, in: model)
         .onTapGesture { open(nil) }
+        .contextMenu { RepositoryActions(repository: repository) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(repository.name)
     }
@@ -420,6 +421,7 @@ private struct CleanButton: View {
                 }
                 .buttonStyle(.plain)
                 .hoverID("clean:\(repository.path.path)", in: model)
+                .contextMenu { RepositoryActions(repository: repository) }
                 .help(RepositoryText.path(repository.path))
             }
         }

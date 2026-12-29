@@ -130,7 +130,7 @@ final class WorkspaceModel {
         selectedRepository.flatMap { repository in Self.owner(of: selectedRow, in: repository) ?? repository.places.first { $0.id == selectedPlaceID } }
     }
 
-    private static func owner(of row: GraphRowID?, in repository: RepositorySnapshot) -> WorkPlace? {
+    static func owner(of row: GraphRowID?, in repository: RepositorySnapshot) -> WorkPlace? {
         guard case .stash(let hash) = row else { return nil }
         return repository.places.first { $0.pieces.contains { $0.stash?.hash == hash } }
     }
@@ -756,6 +756,15 @@ final class WorkspaceModel {
         guard let repository = selectedRepository else { return nil }
         let files = place.worktree.flatMap { openRow == .uncommitted($0.path) ? rowFiles : nil }
         return AgentTask.place(place, in: repository, files: files)
+    }
+
+    /// Copies the whole message; the graph has only its first line.
+    func copyMessage(of commit: CommitSnapshot) {
+        guard let path = selectedPath else { return }
+        Task {
+            let message = await Task.detached(priority: .userInitiated) { try? RepositoryInspector().message(of: commit, in: path) }.value
+            Workspace.copy(message ?? commit.subject)
+        }
     }
 
     func copy(_ text: String, id: String) {

@@ -244,7 +244,7 @@ private struct RepositoryRow: View {
     }
 }
 
-private struct RepositoryActions: View {
+struct RepositoryActions: View {
     let repository: RepositorySnapshot
 
     var body: some View {

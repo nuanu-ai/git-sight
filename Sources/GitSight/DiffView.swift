@@ -9,6 +9,8 @@ struct DiffPane: View {
     /// Nil while it loads.
     let diff: FileDiff?
     let error: String?
+    /// The file's context menu, as its row has it.
+    let actions: FileActions
     let close: () -> Void
 
     var body: some View {
@@ -51,6 +53,8 @@ struct DiffPane: View {
         .monospacedDigit()
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+        .contentShape(Rectangle())
+        .contextMenu { actions }
         .help(file.path)
     }
 
@@ -61,6 +65,7 @@ struct DiffPane: View {
         } else if let diff {
             if let images = diff.images, images.isShown {
                 PictureDiff(images: images)
+                    .contextMenu { actions }
             } else {
                 VStack(spacing: 0) {
                     if diff.images != nil {
@@ -120,6 +125,7 @@ private struct PictureDiff: View {
             }
         }
         .padding(16)
+        .contentShape(Rectangle())
     }
 
     private func side(_ version: ImageVersion, name: String) -> some View {
