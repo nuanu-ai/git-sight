@@ -111,17 +111,8 @@ enum NameIntegrationTests {
 
     static func testFilesThatLookAlikeStayApart() throws {
         try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
-            let objectURL = rootURL.appendingPathComponent("object")
-            func object(_ type: String, _ data: Data) throws -> String {
-                try data.write(to: objectURL)
-                return try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["hash-object", "-t", type, "-w", objectURL.path])
-            }
-            let blob = try object("blob", Data("text\n".utf8))
-            let hash = Data(stride(from: 0, to: blob.count, by: 2).map { UInt8(blob.dropFirst($0).prefix(2), radix: 16)! })
-            /// Straight from a tree, its files in git's order: a Mac's disk cannot hold both.
             func commit(_ files: [String], on parent: String?, _ subject: String) throws -> String {
-                let tree = try object("tree", files.reduce(into: Data()) { $0 += Data("100644 \($1).txt\0".utf8) + hash })
-                return try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["commit-tree", tree, "-m", subject] + (parent.map { ["-p", $0] } ?? []))
+                try self.commit(files.map { ("\($0).txt", Data("text\n".utf8)) }, on: parent.map { [$0] } ?? [], subject, in: repositoryURL, rootURL)
             }
             let start = try commit(["start"], on: nil, "Start")
             let attempt = try commit([decomposed, "start"], on: start, "Attempt")
@@ -139,6 +130,115 @@ enum NameIntegrationTests {
             try expectEqual(files.map { spelled($0.path) }, ["e<301>.txt", "start.txt", "<e9>.txt"], "a commit lists both files")
             try expectEqual(files[0] == files[2], false, "and picking one does not pick the other")
         }
+    }
+
+    /// git on a Mac rewrites the names given to it as "é" in one character, and would answer for that file instead.
+    static func testAFileIsReadUnderTheNameGitHasForIt() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
+            // In the user's config, as advice for a Mac has it, the setting reaches calls that start before the repository's is read.
+            let homeURL = rootURL.appendingPathComponent("home")
+            try FileManager.default.createDirectory(at: homeURL, withIntermediateDirectories: true)
+            try "[core]\n\tprecomposeunicode = true\n".write(to: homeURL.appendingPathComponent(".gitconfig"), atomically: true, encoding: .utf8)
+            let home = ProcessInfo.processInfo.environment["HOME"]
+            setenv("HOME", homeURL.path, 1)
+            defer { if let home { setenv("HOME", home, 1) } else { unsetenv("HOME") } }
+            try runGit(in: repositoryURL, ["config", "core.precomposeunicode", "true"])
+            func commit(_ files: [(String, Data)], on parents: [String], _ subject: String) throws -> CommitSnapshot {
+                let hash = try self.commit(files, on: parents, subject, in: repositoryURL, rootURL)
+                return CommitSnapshot(fullHash: hash, shortHash: "", subject: subject, author: "", date: Date(), parents: parents, refs: [])
+            }
+            func text(_ text: String) -> Data { Data("\(text)\n".utf8) }
+            let picture = { (size: Int) in ImageDiffIntegrationTests.picture(size, 1) }
+            func files(_ one: String, _ size: Int, _ other: String, _ otherSize: Int) -> [(String, Data)] {
+                [("\(decomposed).png", picture(size)), ("\(decomposed).txt", text(one)), ("\(composed).png", picture(otherSize)), ("\(composed).txt", text(other))]
+            }
+            let before = try commit(files("one", 1, "other", 2), on: [], "Before")
+            let after = try commit(files("one, edited", 3, "other, edited", 4), on: [before.fullHash], "After")
+            let untracked = try commit(files("one, new", 5, "other, new", 6), on: [], "Untracked")
+            let staged = try commit(files("one", 1, "other", 2), on: [before.fullHash], "Staged")
+            let stash = try commit(files("one", 1, "other", 2), on: [before.fullHash, staged.fullHash, untracked.fullHash], "Stash")
+
+            let inspector = RepositoryInspector()
+            for (name, was, now, new, sizes) in [(decomposed, "one", "one, edited", "one, new", (1, 3, 5)), (composed, "other", "other, edited", "other, new", (2, 4, 6))] {
+                let diff = try inspector.diff(of: "\(name).txt", in: after, repositoryURL: repositoryURL)
+                try expectEqual(diff.lines.dropFirst().map(\.text), [was, now], "the diff of \(spelled(name)).txt is its own")
+                let shown = try inspector.diff(of: "\(name).png", in: after, repositoryURL: repositoryURL)
+                try expectEqual(ImageDiffIntegrationTests.describe(shown), "\(sizes.0)x1 -> \(sizes.1)x1", "and so is the picture \(spelled(name)).png")
+                let stashed = try ["txt", "png"].map { try inspector.stashDiff(of: CommitFileSnapshot(status: "A", path: "\(name).\($0)"), stash: stash.fullHash, in: repositoryURL) }
+                try expectEqual(stashed[0].lines.dropFirst().map(\.text), [new], "a stash shows \(spelled(name)).txt as it saved it")
+                try expectEqual(ImageDiffIntegrationTests.describe(stashed[1]), "none -> \(sizes.2)x1", "and \(spelled(name)).png")
+            }
+            // Of a stash's untracked files, only one of the two names may be there.
+            let lone = try commit([("\(decomposed).txt", text("alone"))], on: [], "Lone")
+            let loneStash = try commit([("start.txt", text("start"))], on: [before.fullHash, staged.fullHash, lone.fullHash], "Stash")
+            let alone = try inspector.stashDiff(of: CommitFileSnapshot(status: "A", path: "\(decomposed).txt"), stash: loneStash.fullHash, in: repositoryURL)
+            try expectEqual(alone.lines.dropFirst().map(\.text), ["alone"], "a file the stash alone has is found")
+        }
+    }
+
+    /// The squash check asks git about a branch's own files. Of a name git rewrites it would hear that neither side has
+    /// the file, and call a branch merged that is not.
+    static func testABranchIsMergedOnlyWithItsOwnFile() throws {
+        // A long base is read branch by branch, a short one for all of them at once.
+        for busy in [0, 5001] {
+            try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
+                try runGit(in: repositoryURL, ["config", "core.precomposeunicode", "true"])
+                func commit(_ work: String?, _ start: String, on parents: [String], _ subject: String) throws -> String {
+                    try self.commit((work.map { [("\(decomposed).txt", Data($0.utf8))] } ?? []) + [("start.txt", Data(start.utf8))], on: parents, subject, in: repositoryURL, rootURL)
+                }
+                let start = try commit(nil, "start", on: [], "Start")
+                // The branches leave a side branch that main merged whole, so main's tip is what tells.
+                let side = try commit(nil, "side", on: [start], "Side")
+                let open = try commit("open", "side", on: [side], "Open")
+                let squashed = try commit("squashed", "side", on: [side], "Squashed")
+                let merge = try commit(nil, "side", on: [start, side], "Merge side")
+                let taken = try commit("squashed", "side", on: [merge], "Take squashed")
+                var main = taken
+                if busy > 0 {
+                    // main edits the file again, so only its history tells.
+                    main = try commit("edited", "side", on: [taken], "Edit")
+                    let stream = rootURL.appendingPathComponent("busy.stream")
+                    try (0..<busy).map { number in
+                        "commit refs/heads/busy\ncommitter Test User <test@example.com> \(1_600_000_000 + number) +0000\ndata 4\nbusy\n" + (number == 0 ? "from \(main)\n" : "") + "\n"
+                    }.joined().write(to: stream, atomically: true, encoding: .utf8)
+                    let process = Process()
+                    process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+                    process.arguments = ["fast-import", "--quiet"]
+                    process.currentDirectoryURL = repositoryURL
+                    process.standardInput = try FileHandle(forReadingFrom: stream)
+                    try process.run()
+                    process.waitUntilExit()
+                    main = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "refs/heads/busy"])
+                    try runGit(in: repositoryURL, ["update-ref", "-d", "refs/heads/busy"])
+                }
+                try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com/demo.git"])
+                for (name, commit) in [("main", main), ("open", open), ("squashed", squashed)] {
+                    try runGit(in: repositoryURL, ["update-ref", "refs/heads/\(name)", commit])
+                    try runGit(in: repositoryURL, ["update-ref", "refs/remotes/origin/\(name)", commit])
+                }
+                try expectEqual(
+                    try RepositoryInspector().inspect(repositoryAt: repositoryURL).branches.map { "\($0.name) \($0.unmergedCommits) \($0.merged.map { "\($0)" } ?? "-")" },
+                    ["main 0 -", "open 1 -", "squashed 0 sameChanges"], "\(busy) commits later, the branch main took is merged and the other is not"
+                )
+            }
+        }
+    }
+
+    // MARK: - Fixtures
+
+    /// A commit of `files`, given in git's order. Its tree is written as it is: a Mac's disk cannot hold two names that
+    /// look alike, and git would rewrite them.
+    private static func commit(_ files: [(name: String, content: Data)], on parents: [String], _ subject: String, in repositoryURL: URL, _ rootURL: URL) throws -> String {
+        let objectURL = rootURL.appendingPathComponent("object")
+        func object(_ type: String, _ data: Data) throws -> String {
+            try data.write(to: objectURL)
+            return try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["hash-object", "-t", type, "-w", objectURL.path])
+        }
+        let tree = try files.reduce(into: Data()) { tree, file in
+            let blob = try object("blob", file.content)
+            tree += Data("100644 \(file.name)\0".utf8) + Data(stride(from: 0, to: blob.count, by: 2).map { UInt8(blob.dropFirst($0).prefix(2), radix: 16)! })
+        }
+        return try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["commit-tree", object("tree", tree), "-m", subject] + parents.flatMap { ["-p", $0] })
     }
 
     /// A name with every character past ASCII written as its number, since two names that look alike are equal as text.

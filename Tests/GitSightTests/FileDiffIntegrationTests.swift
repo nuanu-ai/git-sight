@@ -122,6 +122,15 @@ enum FileDiffIntegrationTests {
             try expectEqual(diff.lines.last, DiffLine(kind: .context, oldLine: 3, newLine: 4998, text: "line 3"), "the diff ends with a line of the first run")
             try expectEqual(diff.lines.count, 4999, "which is whole")
             try expectEqual(diff.isTruncated, true, "and the diff says there is more")
+
+            // git's note that the file has no final newline is no line of it.
+            for (count, isCut) in [(4999, false), (5000, true)] {
+                try (1...count).map { "\($0)" }.joined(separator: "\n").write(to: repositoryURL.appendingPathComponent("\(count).txt"), atomically: true, encoding: .utf8)
+                try runGit(in: repositoryURL, ["add", "\(count).txt"])
+                let new = try RepositoryInspector().uncommittedDiff(of: CommitFileSnapshot(status: "A", path: "\(count).txt"), in: repositoryURL)
+                try expectEqual(new.lines.last?.text, "4999", "a header and 4999 lines fit")
+                try expectEqual(new.isTruncated, isCut, "of \(count) lines, \(isCut ? "one is" : "none is") left out")
+            }
         }
     }
 

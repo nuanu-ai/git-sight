@@ -394,40 +394,37 @@ enum GitSafetyIntegrationTests {
         }
     }
 
-    /// A linked worktree may carry config of its own (`git config --worktree`). A filter defined only there runs
-    /// no more than one in the repository's config when the repository is read.
+    /// Each worktree may carry config of its own (`git config --worktree`). A filter defined only there runs no more
+    /// than one in the repository's config, whichever of the worktrees the repository is read from.
     static func testAWorktreesOwnConfigRunsNoProgram() throws {
-        let rootURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
-        let repositoryURL = rootURL.appendingPathComponent("repository")
-        let linkedURL = rootURL.appendingPathComponent("linked")
-        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: rootURL) }
-        let markerURL = rootURL.appendingPathComponent("program-ran")
-        let programURL = rootURL.appendingPathComponent("program.sh")
-        try "#!/bin/sh\ntouch '\(markerURL.path)'\ncat\n".write(to: programURL, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: programURL.path)
-        try runGit(in: repositoryURL, ["init", "-b", "main"])
-        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
-        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
-        try "initial\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
-        try runGit(in: repositoryURL, ["add", "tracked.txt"])
-        try runGit(in: repositoryURL, ["commit", "-m", "Initial"])
-        try runGit(in: repositoryURL, ["worktree", "add", "-b", "side", linkedURL.path])
-        try runGit(in: repositoryURL, ["config", "extensions.worktreeConfig", "true"])
-        try "*.txt filter=own\n".write(to: linkedURL.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
-        for key in ["clean", "smudge"] {
-            try runGit(in: linkedURL, ["config", "--worktree", "filter.own.\(key)", programURL.path])
-        }
-        // As long as before: git compares the content, through the filter.
-        try "changed\n".write(to: linkedURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+        for isFilterInMain in [false, true] {
+            for isReadFromMain in [true, false] {
+                try withRepository { repositoryURL, rootURL in
+                    let linkedURL = rootURL.appendingPathComponent("linked")
+                    let ownerURL = isFilterInMain ? repositoryURL : linkedURL
+                    let markerURL = rootURL.appendingPathComponent("program-ran")
+                    let programURL = rootURL.appendingPathComponent("program.sh")
+                    try "#!/bin/sh\ntouch '\(markerURL.path)'\ncat\n".write(to: programURL, atomically: true, encoding: .utf8)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: programURL.path)
+                    try "initial\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+                    try runGit(in: repositoryURL, ["add", "tracked.txt"])
+                    try runGit(in: repositoryURL, ["commit", "-m", "Initial"])
+                    try runGit(in: repositoryURL, ["worktree", "add", "-b", "side", linkedURL.path])
+                    try runGit(in: repositoryURL, ["config", "extensions.worktreeConfig", "true"])
+                    try "*.txt filter=own\n".write(to: ownerURL.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
+                    for key in ["clean", "smudge"] {
+                        try runGit(in: ownerURL, ["config", "--worktree", "filter.own.\(key)", programURL.path])
+                    }
+                    // As long as before: git compares the content, through the filter.
+                    try "changed\n".write(to: ownerURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
 
-        let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
-        try expectEqual(snapshot.worktrees.map(\.dirtyFileCount), [0, 2], "the linked worktree's changed file and its .gitattributes are read")
-        try expectEqual(FileManager.default.fileExists(atPath: markerURL.path), false, "reading it never runs the program its own config names")
+                    let snapshot = try RepositoryInspector().inspect(repositoryAt: isReadFromMain ? repositoryURL : linkedURL)
+                    let what = "a filter of the \(isFilterInMain ? "main" : "linked") worktree, read from the \(isReadFromMain ? "main" : "linked") one"
+                    try expectEqual(snapshot.worktrees.map(\.dirtyFileCount), isFilterInMain ? [2, 0] : [0, 2], "\(what): the changed file and .gitattributes are seen")
+                    try expectEqual(FileManager.default.fileExists(atPath: markerURL.path), false, "\(what): the program does not run")
+                }
+            }
+        }
     }
 
     /// Filters from the user's own git config, such as Git LFS, are the user's choice and keep working:
