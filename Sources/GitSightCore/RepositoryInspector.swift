@@ -103,7 +103,7 @@ public struct RepositoryInspector {
     /// Untracked files live in the stash's third parent, a commit of their own.
     public func stashDiff(of file: CommitFileSnapshot, stash: String, in repositoryURL: URL) throws -> FileDiff {
         let stash = try Self.revision(stash)
-        let untracked = try git.optionalOutput(in: repositoryURL, ["rev-parse", "--verify", "--quiet", "\(stash)^3:\(file.path)"]) != nil
+        let untracked = try git.optionalOutput(in: repositoryURL, ["rev-parse", "--verify", "--quiet", "\(stash)^3:\(file.path)"], config: Self.namesAsGiven) != nil
         return try shownDiff(of: file.path, in: untracked ? "\(stash)^3" : stash, parent: untracked ? nil : "\(stash)^1", repositoryURL: repositoryURL)
     }
 
@@ -115,7 +115,7 @@ public struct RepositoryInspector {
             after: content(of: path, in: revision, repositoryURL: repositoryURL),
             lines: diffLines(in: repositoryURL, [
                 "diff-tree", "-p", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames"
-            ] + Self.diffOptions + [revision, "--", Self.literal(path)])
+            ] + Self.diffOptions + [revision, "--", Self.literal(path)], config: Self.namesAsGiven)
         )
     }
 
@@ -144,7 +144,7 @@ public struct RepositoryInspector {
     /// no filter, text converter or Git LFS runs.
     private func content(of path: String, in revision: String, repositoryURL: URL) throws -> FileContent? {
         // "<mode> <type> <hash> <size>\t<path>", with "-" for the size of anything but a file.
-        let entry = try git.output(in: repositoryURL, ["ls-tree", "--long", "-z", revision, "--", Self.literal(path)])
+        let entry = try git.output(in: repositoryURL, ["ls-tree", "--long", "-z", revision, "--", Self.literal(path)], config: Self.namesAsGiven)
         guard !entry.isEmpty else { return nil }
         let fields = entry.prefix { $0 != "\t" }.split(separator: " ")
         // A submodule has no size; a symbolic link's blob is a path, which reads as no picture.
@@ -152,6 +152,11 @@ public struct RepositoryInspector {
         guard size <= ImageVersion.byteLimit else { return .tooManyBytes(size) }
         return .data(try git.data(in: repositoryURL, ["cat-file", "blob", String(fields[2])]))
     }
+
+    /// For calls that find a path in a commit. git on a Mac otherwise rewrites the names given to it, an accented letter
+    /// into one character, and answers for another file or for none. Calls that read a worktree keep that: it is how git
+    /// matches names there with the disk's.
+    private static let namesAsGiven: GitConfig = [(key: Data("core.precomposeunicode".utf8), value: "false")]
 
     /// A path as a name, never a glob: "a*.txt" means only that file.
     private static func literal(_ path: String) -> String {
@@ -940,7 +945,7 @@ public struct RepositoryInspector {
     /// Whether the base's tip reads every one of `paths` as `branch` does; nil when git cannot compare.
     /// A failed or cancelled call throws, so no answer is kept from it.
     private func holdsAtTip(_ branch: String, paths: Set<GitName>, base: String, in repositoryURL: URL) throws -> Bool? {
-        let result = try git.run(in: repositoryURL, ["diff-tree", "--quiet", "-r", base, branch, "--"] + paths.map { Self.literal($0.text) })
+        let result = try git.run(in: repositoryURL, ["diff-tree", "--quiet", "-r", base, branch, "--"] + paths.map { Self.literal($0.text) }, config: Self.namesAsGiven)
         return result.status == 0 ? true : result.status == 1 ? false : nil
     }
 
@@ -956,7 +961,7 @@ public struct RepositoryInspector {
         let walk = try git.run(in: repositoryURL, [
             "log", "--first-parent", "--diff-merges=first-parent", "--reverse", "--raw", "--no-abbrev", "--no-renames", "-z",
             "--format=%x01", base, "--not", mergeBase, "--"
-        ] + paths.map { Self.literal($0.text) })
+        ] + paths.map { Self.literal($0.text) }, config: Self.namesAsGiven)
         guard walk.status == 0 else { return nil }
         let line = Self.rawCommits(walk.standardOutput).dropFirst().map(\.changes)
         return Self.reaches(wanted, from: held, through: line, paths: paths)
