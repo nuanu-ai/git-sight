@@ -284,8 +284,8 @@ struct GitRunner {
         return result.standardOutput
     }
 
-    func optionalOutput(in repositoryURL: URL, _ arguments: [String], expectedStatus: Int32 = 1) throws -> String? {
-        let result = try run(in: repositoryURL, arguments)
+    func optionalOutput(in repositoryURL: URL, _ arguments: [String], config: GitConfig = [], expectedStatus: Int32 = 1) throws -> String? {
+        let result = try run(in: repositoryURL, arguments, config: config)
         if result.status == expectedStatus { return nil }
         return try output(from: result, in: repositoryURL, arguments)
     }
