@@ -106,6 +106,9 @@ enum RepositorySnapshotIntegrationTests {
                 ("@", nil), ("folder@", nil), ("@:", nil), ("git@:team/app", nil), (":", nil), ("github.com:", nil),
                 ("../folder/with:colon", nil), ("/folder/a@b:c", nil), ("a b:team/app", nil), ("[::1]:team/app", nil), ("git://example.com/team/app.git", nil),
                 ("https:///team/app", nil), ("file:///folder/app.git", nil),
+                // An accent after a mark, which Swift joins to it.
+                ("folder/\u{301}a@example.com:team/app", nil), ("https://\u{301}example.com/team/app", nil),
+                ("git@example.com:\u{301}team/a:b", "https://example.com/%CC%81team/a:b"),
                 ("github.com:team/project.git", "https://github.com/team/project"),
                 ("git@github.com:team/project.git", "https://github.com/team/project"),
                 ("git@github.com:/team/project.git", "https://github.com/team/project"),
@@ -117,6 +120,26 @@ enum RepositorySnapshotIntegrationTests {
                 try runGit(in: repositoryURL, ["config", "remote.origin.url", remote])
                 try expectEqual(try RepositoryInspector().inspect(repositoryAt: repositoryURL).remoteWebURL?.absoluteString, page, "the page of \(remote)")
             }
+        }
+    }
+
+    /// `url.<base>.insteadOf` rewrites a remote by its bytes, and the link leads to the server git would ask.
+    static func testARemoteIsRewrittenAsGitRewritesIt() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            // The last looks like the remote and is another name; of the two that match, the longer wins.
+            try """
+            [remote "origin"]
+            \turl = work:e\u{301}/app.git
+            [url "https://short.example/"]
+            \tinsteadOf = work:e
+            [url "https://long.example/"]
+            \tinsteadOf = work:e\u{301}
+            [url "https://other.example/"]
+            \tinsteadOf = work:\u{E9}/a
+
+            """.write(to: repositoryURL.appendingPathComponent(".git/config"), atomically: true, encoding: .utf8)
+            try expectEqual(try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["remote", "get-url", "origin"]), "https://long.example//app.git", "git takes the longest that matches")
+            try expectEqual(try RepositoryInspector().inspect(repositoryAt: repositoryURL).remoteWebURL?.absoluteString, "https://long.example//app", "and so does the link")
         }
     }
 
@@ -137,6 +160,8 @@ enum RepositorySnapshotIntegrationTests {
                 ("https://github.com/team/..", nil),
                 ("https://github.com/team/.git", nil),
                 ("https://github.com/team%2Fgroup/app", nil),
+                // The Kelvin sign, which Swift takes for a K.
+                ("https://github.com/team/%E2%84%AA", nil),
                 ("https://github.com/team/app%3Fx=1", nil),
                 ("https://github.com.example.com/team/app", nil),
                 ("https://example.com/team/app", nil)

@@ -205,7 +205,12 @@ enum RepositoryInspectorIntegrationTests {
             ("an untracked file is all new", FileDiffIntegrationTests.testAnUntrackedFileIsAllNew),
             ("a cut diff shows whole lines only", FileDiffIntegrationTests.testACutDiffShowsWholeLinesOnly),
             ("any remote is read without a crash", RepositorySnapshotIntegrationTests.testAnyRemoteIsReadWithoutACrash),
-            ("watcher reports a file named like a pattern", RepositoryWatcherIntegrationTests.testAFileNamedLikeAPatternIsReported)
+            ("watcher reports a file named like a pattern", RepositoryWatcherIntegrationTests.testAFileNamedLikeAPatternIsReported),
+            ("watcher reports a file named with a leading accent", RepositoryWatcherIntegrationTests.testAFileNamedWithALeadingAccentIsReported),
+            ("a branch named with a leading accent is read", NameIntegrationTests.testABranchNamedWithALeadingAccentIsRead),
+            ("branches that look alike stay apart", NameIntegrationTests.testBranchesThatLookAlikeStayApart),
+            ("files that look alike stay apart", NameIntegrationTests.testFilesThatLookAlikeStayApart),
+            ("a remote is rewritten as git rewrites it", RepositorySnapshotIntegrationTests.testARemoteIsRewrittenAsGitRewritesIt)
         ] {
             await run(name: name, test, failures: &failures)
         }

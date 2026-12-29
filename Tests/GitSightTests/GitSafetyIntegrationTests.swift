@@ -274,12 +274,13 @@ enum GitSafetyIntegrationTests {
         }
     }
 
-    /// git tells filters apart by the bytes of their names. Two that look alike, and one that is no text at all, are
-    /// each switched off.
+    /// git tells filters apart by the bytes of their names. Two that look alike, one that is no text at all, and one
+    /// whose first character is an accent, which Swift joins to the dot before it, are each switched off.
     static func testFiltersThatLookAlikeAreEachSwitchedOff() throws {
         try withRepository { repositoryURL, rootURL in
-            let names = [Data("\u{E9}".utf8), Data("e\u{301}".utf8), Data([0xFF])]
+            let names = [Data("\u{E9}".utf8), Data("e\u{301}".utf8), Data([0xFF]), Data("\u{301}x".utf8)]
             let files = names.indices.map { CommitFileSnapshot(status: "M", path: "file\($0).txt") }
+            let pictureURL = repositoryURL.appendingPathComponent("picture.png")
             func write(_ text: String) throws {
                 for file in files { try "\(text)\n".write(to: repositoryURL.appendingPathComponent(file.path), atomically: true, encoding: .utf8) }
             }
@@ -288,21 +289,26 @@ enum GitSafetyIntegrationTests {
                 attributes += Data("\(files[index].path) filter=".utf8) + name + Data("\n".utf8)
                 config += Data("[filter \"".utf8) + name + Data("\"]\n\tclean = touch '\(rootURL.path)/ran\(index)'; cat\n\trequired = true\n".utf8)
             }
+            attributes += Data("picture.png filter=".utf8) + names[3] + Data("\n".utf8)
             try write("before")
+            try ImageDiffIntegrationTests.picture(3, 2).write(to: pictureURL)
             try attributes.write(to: repositoryURL.appendingPathComponent(".gitattributes"))
             try runGit(in: repositoryURL, ["add", "."])
             try runGit(in: repositoryURL, ["commit", "-m", "Files"])
             try config.write(to: repositoryURL.appendingPathComponent(".git/config"))
             // As long as before: git compares the content, through the filter.
             try write("after!")
+            try ImageDiffIntegrationTests.picture(5, 4).write(to: pictureURL)
 
             let inspector = RepositoryInspector()
             let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+            let picture = try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "M", path: "picture.png"), in: repositoryURL)
             let diffs = try files.map { try inspector.uncommittedDiff(of: $0, in: repositoryURL).lines.filter { $0.kind == .added }.map(\.text) }
             let ran = try FileManager.default.contentsOfDirectory(atPath: rootURL.path).filter { $0.hasPrefix("ran") }.sorted()
             try expectEqual(ran, [], "no filter from the repository's config ran")
-            try expectEqual(snapshot.dirtyFileCount, 3, "the files are still seen as changed")
-            try expectEqual(diffs, [["after!"], ["after!"], ["after!"]], "and shown as they are on disk")
+            try expectEqual(snapshot.dirtyFileCount, 5, "the files are still seen as changed")
+            try expectEqual(diffs, Array(repeating: ["after!"], count: 4), "and shown as they are on disk")
+            try expectEqual(ImageDiffIntegrationTests.describe(picture), "3x2 -> 5x4", "a picture too")
         }
     }
 

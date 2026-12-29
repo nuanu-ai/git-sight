@@ -303,7 +303,7 @@ enum ImageDiffIntegrationTests {
 
     /// A real picture file, told apart in a test by its size in pixels. With `other`, the file holds a picture of
     /// that size first and names this one as the one to show.
-    private static func picture(_ width: Int, _ height: Int, type: String = "public.png", orientation: Int = 1, after other: (width: Int, height: Int)? = nil) -> Data {
+    static func picture(_ width: Int, _ height: Int, type: String = "public.png", orientation: Int = 1, after other: (width: Int, height: Int)? = nil) -> Data {
         func image(_ width: Int, _ height: Int) -> CGImage {
             let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             for x in 0..<width {
@@ -325,7 +325,7 @@ enum ImageDiffIntegrationTests {
     }
 
     /// What the pane shows, in words: "3x2 -> 5x4".
-    private static func describe(_ diff: FileDiff) -> String {
+    static func describe(_ diff: FileDiff) -> String {
         func side(_ version: ImageVersion?) -> String {
             switch version {
             case .picture(_, let width, let height, _): return "\(width)x\(height)"
