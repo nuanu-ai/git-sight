@@ -75,6 +75,27 @@ enum RepositoryWatcherIntegrationTests {
         withExtendedLifetime(watcher) {}
     }
 
+    /// git gives a path that starts with a colon a meaning of its own, and would answer for another file.
+    static func testAFileNamedLikeAPatternIsReported() async throws {
+        let rootURL = makeRoot()
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        let repositoryURL = try makeRepository(at: rootURL.appendingPathComponent("repository"))
+        try "index.html\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        let repository = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+        let changes = ChangeLog()
+        let watcher = RepositoryWatcher(repositories: [repository]) { changes.add($0) }
+        try await Task.sleep(for: .milliseconds(500))
+
+        // Not atomically: that writes a file by another name first, which would be reported.
+        try "ignored\n".write(to: repositoryURL.appendingPathComponent("index.html"), atomically: false, encoding: .utf8)
+        try await Task.sleep(for: .seconds(1))
+        try expectEqual(changes.paths, [], "a write to the ignored file is not reported")
+        try "page\n".write(to: repositoryURL.appendingPathComponent(":index.html"), atomically: false, encoding: .utf8)
+        try await changes.wait()
+        try expectEqual(changes.paths, [repository.path], "a write to a file named like it with a colon is")
+        withExtendedLifetime(watcher) {}
+    }
+
     static func testReportsARepositoryInTheTemporaryFolder() async throws {
         // FSEvents names /var/folders as /private/var/folders.
         let rootURL = FileManager.default.temporaryDirectory.appendingPathComponent("GitSightTests-\(UUID().uuidString)")

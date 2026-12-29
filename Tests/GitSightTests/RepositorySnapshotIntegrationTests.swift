@@ -98,6 +98,27 @@ enum RepositorySnapshotIntegrationTests {
         }
     }
 
+    /// A remote's URL is any text. What names no server has no page, and what does is not misread for its marks.
+    static func testAnyRemoteIsReadWithoutACrash() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com"])
+            for (remote, page) in [
+                ("@", nil), ("folder@", nil), ("@:", nil), ("git@:team/app", nil), (":", nil), ("github.com:", nil),
+                ("../folder/with:colon", nil), ("/folder/a@b:c", nil), ("file:///folder/app.git", nil),
+                ("github.com:team/project.git", "https://github.com/team/project"),
+                ("git@github.com:team/project.git", "https://github.com/team/project"),
+                ("git@github.com:/team/project.git", "https://github.com/team/project"),
+                ("git@example.com:team/a@b", "https://example.com/team/a@b"),
+                ("git@example.com:team/what?now#here", "https://example.com/team/what%3Fnow%23here"),
+                ("ssh://git@example.com:22/team/what%3Fnow%23here.git", "https://example.com/team/what%3Fnow%23here"),
+                ("https://example.com/team%2Fgroup/app.git", "https://example.com/team%2Fgroup/app")
+            ] as [(String, String?)] {
+                try runGit(in: repositoryURL, ["config", "remote.origin.url", remote])
+                try expectEqual(try RepositoryInspector().inspect(repositoryAt: repositoryURL).remoteWebURL?.absoluteString, page, "the page of \(remote)")
+            }
+        }
+    }
+
     /// The link to a commit's page is made of the owner and the repository alone, whatever else the remote's URL
     /// holds; a remote that names no such two leads to no page.
     static func testACommitsGitHubPageIsBuiltFromOwnerAndRepository() throws {

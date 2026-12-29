@@ -203,7 +203,9 @@ enum RepositoryInspectorIntegrationTests {
             ("an upstream is a reference, not an expression", GitSafetyIntegrationTests.testAnUpstreamIsAReferenceNotAnExpression),
             ("a file named like a revision hides nothing", GitSafetyIntegrationTests.testAFileNamedLikeARevisionHidesNothing),
             ("an untracked file is all new", FileDiffIntegrationTests.testAnUntrackedFileIsAllNew),
-            ("a cut diff shows whole lines only", FileDiffIntegrationTests.testACutDiffShowsWholeLinesOnly)
+            ("a cut diff shows whole lines only", FileDiffIntegrationTests.testACutDiffShowsWholeLinesOnly),
+            ("any remote is read without a crash", RepositorySnapshotIntegrationTests.testAnyRemoteIsReadWithoutACrash),
+            ("watcher reports a file named like a pattern", RepositoryWatcherIntegrationTests.testAFileNamedLikeAPatternIsReported)
         ] {
             await run(name: name, test, failures: &failures)
         }
