@@ -197,7 +197,11 @@ enum RepositoryInspectorIntegrationTests {
             ("an option is no revision", GitSafetyIntegrationTests.testAnOptionIsNoRevision),
             ("a path stays in its worktree", ImageDiffIntegrationTests.testAPathStaysInItsWorktree),
             ("a huge diff is read only so far", FileDiffIntegrationTests.testAHugeDiffIsReadOnlySoFar),
-            ("a commit's GitHub page is built from owner and repository", RepositorySnapshotIntegrationTests.testACommitsGitHubPageIsBuiltFromOwnerAndRepository)
+            ("a commit's GitHub page is built from owner and repository", RepositorySnapshotIntegrationTests.testACommitsGitHubPageIsBuiltFromOwnerAndRepository),
+            ("a base named like a format runs nothing", GitSafetyIntegrationTests.testABaseNamedLikeAFormatRunsNothing),
+            ("filters that look alike are each switched off", GitSafetyIntegrationTests.testFiltersThatLookAlikeAreEachSwitchedOff),
+            ("an upstream is a reference, not an expression", GitSafetyIntegrationTests.testAnUpstreamIsAReferenceNotAnExpression),
+            ("a file named like a revision hides nothing", GitSafetyIntegrationTests.testAFileNamedLikeARevisionHidesNothing)
         ] {
             await run(name: name, test, failures: &failures)
         }

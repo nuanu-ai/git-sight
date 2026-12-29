@@ -208,6 +208,145 @@ enum GitSafetyIntegrationTests {
         }
     }
 
+    /// Config may call an upstream anything, a revision that git works out included. The graph of checked-out
+    /// branches follows an upstream that is a branch, and shows no commit an expression picks.
+    static func testAnUpstreamIsAReferenceNotAnExpression() throws {
+        try withRepository { repositoryURL, _ in
+            try runGit(in: repositoryURL, ["commit", "--allow-empty", "-m", "Shown"])
+            try runGit(in: repositoryURL, ["switch", "-c", "other"])
+            try runGit(in: repositoryURL, ["commit", "--allow-empty", "-m", "Hidden"])
+            try runGit(in: repositoryURL, ["commit", "--allow-empty", "-m", "Tip"])
+            try runGit(in: repositoryURL, ["switch", "main"])
+            try runGit(in: repositoryURL, ["config", "branch.main.remote", "."])
+            func shown(upstream: String) throws -> [String] {
+                try runGit(in: repositoryURL, ["config", "branch.main.merge", upstream])
+                return try RepositoryInspector().repositoryHistory(in: repositoryURL, everyBranch: false).map(\.subject)
+            }
+            try expectEqual(Set(try shown(upstream: "refs/heads/other")), ["Shown", "Hidden", "Tip"], "an upstream branch is in the graph")
+            for expression in ["refs/heads/other~1", "refs/heads/other^{/Hidden}", "refs/heads/other@{0}", "refs/heads/main..refs/heads/other"] {
+                try expectEqual(try shown(upstream: expression), ["Shown"], "\(expression) names no branch")
+            }
+        }
+    }
+
+    /// The base's name goes nowhere near git's format strings: `%(signature)` in one runs gpg.program, which the
+    /// repository's config chooses.
+    static func testABaseNamedLikeAFormatRunsNothing() throws {
+        try withRepository { repositoryURL, rootURL in
+            let markerURL = rootURL.appendingPathComponent("program-ran")
+            let programURL = rootURL.appendingPathComponent("gpg.sh")
+            try "#!/bin/sh\ntouch '\(markerURL.path)'\nexit 1\n".write(to: programURL, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: programURL.path)
+            try runGit(in: repositoryURL, ["config", "gpg.program", programURL.path])
+            try runGit(in: repositoryURL, ["commit", "--allow-empty", "-m", "Start"])
+            let start = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines)
+            // A commit that says it is signed, so there is a signature to check.
+            let commitURL = rootURL.appendingPathComponent("commit")
+            try """
+            tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+            parent \(start)
+            author T <t@example.com> 1700000000 +0000
+            committer T <t@example.com> 1700000000 +0000
+            gpgsig -----BEGIN PGP SIGNATURE-----
+             \u{20}
+             x
+             -----END PGP SIGNATURE-----
+
+            Signed
+
+            """.write(to: commitURL, atomically: true, encoding: .utf8)
+            let signed = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["hash-object", "-t", "commit", "-w", commitURL.path]).trimmingCharacters(in: .newlines)
+            let base = "refs/remotes/origin/x)%(signature"
+            try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com/demo.git"])
+            // The name's first part is a branch of its own, with nothing for topic to bring.
+            for (ref, commit) in [("refs/heads/topic", signed), ("refs/remotes/origin/topic", signed), ("refs/remotes/origin/x", signed), (base, start)] {
+                try runGit(in: repositoryURL, ["update-ref", ref, commit])
+            }
+            try runGit(in: repositoryURL, ["symbolic-ref", "refs/remotes/origin/HEAD", base])
+
+            let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
+            try expectEqual(FileManager.default.fileExists(atPath: markerURL.path), false, "no program from the repository's config ran")
+            try expectEqual(snapshot.baseRef, base, "the base is the branch the server's HEAD names")
+            try expectEqual(snapshot.branches.first { $0.name == "topic" }?.unmergedCommits, 1, "a branch's commits are counted against that base")
+        }
+    }
+
+    /// git tells filters apart by the bytes of their names. Two that look alike, and one that is no text at all, are
+    /// each switched off.
+    static func testFiltersThatLookAlikeAreEachSwitchedOff() throws {
+        try withRepository { repositoryURL, rootURL in
+            let names = [Data("\u{E9}".utf8), Data("e\u{301}".utf8), Data([0xFF])]
+            let files = names.indices.map { CommitFileSnapshot(status: "M", path: "file\($0).txt") }
+            func write(_ text: String) throws {
+                for file in files { try "\(text)\n".write(to: repositoryURL.appendingPathComponent(file.path), atomically: true, encoding: .utf8) }
+            }
+            var (attributes, config) = (Data(), try Data(contentsOf: repositoryURL.appendingPathComponent(".git/config")))
+            for (index, name) in names.enumerated() {
+                attributes += Data("\(files[index].path) filter=".utf8) + name + Data("\n".utf8)
+                config += Data("[filter \"".utf8) + name + Data("\"]\n\tclean = touch '\(rootURL.path)/ran\(index)'; cat\n\trequired = true\n".utf8)
+            }
+            try write("before")
+            try attributes.write(to: repositoryURL.appendingPathComponent(".gitattributes"))
+            try runGit(in: repositoryURL, ["add", "."])
+            try runGit(in: repositoryURL, ["commit", "-m", "Files"])
+            try config.write(to: repositoryURL.appendingPathComponent(".git/config"))
+            // As long as before: git compares the content, through the filter.
+            try write("after!")
+
+            let inspector = RepositoryInspector()
+            let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+            let diffs = try files.map { try inspector.uncommittedDiff(of: $0, in: repositoryURL).lines.filter { $0.kind == .added }.map(\.text) }
+            let ran = try FileManager.default.contentsOfDirectory(atPath: rootURL.path).filter { $0.hasPrefix("ran") }.sorted()
+            try expectEqual(ran, [], "no filter from the repository's config ran")
+            try expectEqual(snapshot.dirtyFileCount, 3, "the files are still seen as changed")
+            try expectEqual(diffs, [["after!"], ["after!"], ["after!"]], "and shown as they are on disk")
+        }
+    }
+
+    /// A file may be named like a commit or a branch, and git then asks which one is meant unless it is told.
+    static func testAFileNamedLikeARevisionHidesNothing() throws {
+        try withRepository { repositoryURL, rootURL in
+            func commit(_ name: String, _ file: String, in url: URL? = nil) throws {
+                let url = url ?? repositoryURL
+                try "\(name)\n".write(to: url.appendingPathComponent(file), atomically: true, encoding: .utf8)
+                try runGit(in: url, ["add", file])
+                try runGit(in: url, ["commit", "-m", name])
+            }
+            try commit("Start", "start.txt")
+            for (branch, file) in [("topic", "topic.txt"), ("done", "done.txt")] {
+                try runGit(in: repositoryURL, ["switch", "-c", branch, "main"])
+                try commit("Work", file)
+            }
+            try runGit(in: repositoryURL, ["switch", "main"])
+            // main takes done as a squash merge does, and moves on.
+            try commit("Work", "done.txt")
+            try commit("Later", "later.txt")
+            let looseURL = rootURL.appendingPathComponent("loose")
+            try runGit(in: repositoryURL, ["worktree", "add", "--detach", looseURL.path])
+            try commit("Loose", "loose.txt", in: looseURL)
+            try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com/demo.git"])
+            for branch in ["main", "topic", "done"] { try runGit(in: repositoryURL, ["update-ref", "refs/remotes/origin/\(branch)", branch]) }
+            let refs = ["refs/heads/main", "refs/heads/topic", "refs/heads/done", "refs/remotes/origin/main"]
+            let hashes = try CommitTopologyIntegrationTests.gitOutput(in: looseURL, ["rev-list", "--all", "HEAD"]).split(separator: "\n").map(String.init)
+            for name in refs + hashes {
+                let fileURL = repositoryURL.appendingPathComponent(name)
+                try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try "a file\n".write(to: fileURL, atomically: true, encoding: .utf8)
+            }
+
+            let inspector = RepositoryInspector()
+            let files = try inspector.repositoryHistory(in: repositoryURL).map { "\($0.subject): \(try inspector.changedFiles(in: repositoryURL, commit: $0).map(\.path).joined())" }
+            try expectEqual(Set(files), ["Start: start.txt", "Work: topic.txt", "Work: done.txt", "Later: later.txt", "Loose: loose.txt"], "every commit lists its files")
+            let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+            try expectEqual(snapshot.branches.map { "\($0.name) \($0.unmergedCommits) \($0.merged == .sameChanges)" }, ["done 0 true", "main 0 false", "topic 1 false"], "branches are compared with the base")
+            let loose = snapshot.worktrees.first { !$0.isMain }
+            try expectEqual(loose?.unpushedCommits, 1, "a worktree on no branch has its commits counted")
+            try expectEqual(loose?.lastActivity == nil, false, "and dated")
+            try runGit(in: repositoryURL, ["remote", "remove", "origin"])
+            try expectEqual(try inspector.inspect(repositoryAt: repositoryURL).branches.map(\.unpushedCommits), [2, 3, 2], "without a server every commit is only here")
+        }
+    }
+
     /// Whoever hands the inspector a commit, a stash or a line of history that is an option gets an error, not git's answer.
     static func testAnOptionIsNoRevision() throws {
         try withRepository { repositoryURL, rootURL in
