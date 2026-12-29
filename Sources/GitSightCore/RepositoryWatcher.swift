@@ -16,7 +16,7 @@ public final class RepositoryWatcher: @unchecked Sendable {
             }
         }
         guard !folders.isEmpty else { return }
-        let listener = Listener(folders: folders.sorted { $0.path.count > $1.path.count }, onChange: onChange)
+        let listener = Listener(folders: folders, onChange: onChange)
 
         // The stream keeps the listener alive, not this watcher: the app can drop a watcher
         // while its last report is still running on the queue.
@@ -67,12 +67,12 @@ public final class RepositoryWatcher: @unchecked Sendable {
 private final class Listener: @unchecked Sendable {
     /// Watched folders with the repository each belongs to, longest path first,
     /// so a repository nested inside another one's folder wins.
-    private let folders: [(path: String, repository: URL)]
+    private let folders: [(path: String, steps: [String], repository: URL)]
     private let onChange: @Sendable (Set<URL>) -> Void
     private let git = GitRunner()
 
     init(folders: [(path: String, repository: URL)], onChange: @escaping @Sendable (Set<URL>) -> Void) {
-        self.folders = folders
+        self.folders = folders.map { ($0.path, $0.path.steps, $0.repository) }.sorted { $0.1.count > $1.1.count }
         self.onChange = onChange
     }
 
@@ -92,13 +92,14 @@ private final class Listener: @unchecked Sendable {
         if !repositories.isEmpty { onChange(repositories) }
     }
 
-    /// The watched folder a path is in and the path relative to it.
+    /// The watched folder a path is in and the path relative to it. Folders are compared as text, one step at a time:
+    /// to the disk, unlike git, an accented letter written two ways is one name.
     private func folder(of path: String) -> (Int, String)? {
         // FSEvents names /var and /tmp as /private/var and /private/tmp.
-        let candidates = path.hasPrefix("/private/") ? [path, String(path.dropFirst("/private".count))] : [path]
-        for candidate in candidates {
-            if let index = folders.firstIndex(where: { candidate == $0.path || candidate.hasPrefix($0.path + "/") }) {
-                return (index, String(candidate.dropFirst(folders[index].path.count).drop { $0 == "/" }))
+        let candidates = [path] + (path.after("/private/").map { ["/" + $0] } ?? [])
+        for steps in candidates.map(\.steps) {
+            if let index = folders.firstIndex(where: { steps.starts(with: $0.steps) }) {
+                return (index, steps.dropFirst(folders[index].steps.count).joined(separator: "/"))
             }
         }
         return nil
@@ -107,7 +108,7 @@ private final class Listener: @unchecked Sendable {
     /// True when every path is a file git ignores, such as build output. Anything inside .git
     /// counts as a change, and so does any path git cannot answer for.
     private func onlyIgnored(_ paths: Set<String>, in folder: String) -> Bool {
-        if paths.contains(where: { $0.isEmpty || $0 == ".git" || $0.hasPrefix(".git/") }) { return false }
+        if paths.contains(where: { $0.isEmpty || $0 == ".git" || $0.after(".git/") != nil }) { return false }
         let paths = Array(paths)
         // Chunks keep the argument list well under the system limit during a large build.
         for start in stride(from: 0, to: paths.count, by: 500) {

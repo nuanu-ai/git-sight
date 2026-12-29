@@ -112,7 +112,7 @@ extension RepositorySnapshot {
             if let branch, hasRemote, branch.unpushedCommits > 0 {
                 pieces.append(WorkPiece(kind: .unpushed, amount: branch.unpushedCommits, date: branch.lastCommitDate ?? now, upstreamGone: branch.upstreamGone))
             }
-            let kind = branch.flatMap { branch in merge.first { $0.branch.name == branch.name }?.kind }
+            let kind = branch.flatMap { branch in merge.first { GitName($0.branch.name) == GitName(branch.name) }?.kind }
             if let branch, kind == .unmerged {
                 pieces.append(WorkPiece(kind: .unmerged, amount: branch.unmergedCommits, date: branch.lastCommitDate ?? now))
             }
@@ -126,33 +126,32 @@ extension RepositorySnapshot {
 
         func place(worktree: WorktreeSnapshot?, branch: BranchSnapshot?, named name: String?, counting counted: BranchSnapshot?, stashes: [StashSnapshot]) -> WorkPlace {
             let all = pieces(worktree: worktree, branch: counted, stashes: stashes)
-            let isKept = branch.map { keptBranches.contains($0.name) } ?? false
+            let isKept = branch.map { self.kept.contains(GitName($0.name)) } ?? false
             let kept = isKept ? all.first { $0.kind == .unmerged || $0.kind == .leftover } : nil
             return WorkPlace(worktree: worktree, branch: branch, branchName: name, pieces: all.filter { $0 != kept }, isKept: isKept, kept: kept)
         }
 
         // `git stash list` lists the newest first.
-        let stashesByBranch = Dictionary(grouping: stashes, by: \.branch)
-        var placed: Set<String?> = []
+        let stashesByBranch = Dictionary(grouping: stashes) { $0.branch.map { GitName($0) } }
+        var placed: Set<GitName> = []
         var places: [WorkPlace] = []
         for worktree in worktrees.filter(\.isMain) + worktrees.filter({ !$0.isMain }) {
-            let name = worktree.branch
-            let branch = branches.first { $0.name == name }
+            let name = worktree.branch.map { GitName($0) }
+            let branch = worktree.branch.flatMap { branches.named($0) }
             // Two worktrees hold one branch only when forced to; its commits and stashes are counted under the first.
             let first = name.map { placed.insert($0).inserted } ?? false
-            places.append(place(worktree: worktree, branch: branch, named: name, counting: first ? branch : nil, stashes: first ? stashesByBranch[name] ?? [] : []))
+            places.append(place(worktree: worktree, branch: branch, named: worktree.branch, counting: first ? branch : nil, stashes: first ? stashesByBranch[name] ?? [] : []))
         }
-        for branch in branches.sorted(by: { $0.name < $1.name }) where !placed.contains(branch.name) {
-            placed.insert(branch.name)
-            let place = place(worktree: nil, branch: branch, named: branch.name, counting: branch, stashes: stashesByBranch[branch.name] ?? [])
+        for branch in branches.sorted(by: { $0.name < $1.name }) where placed.insert(GitName(branch.name)).inserted {
+            let place = place(worktree: nil, branch: branch, named: branch.name, counting: branch, stashes: stashesByBranch[GitName(branch.name)] ?? [])
             // A kept branch stays listed, so the owner can find it and stop keeping it.
             if !place.pieces.isEmpty || place.isKept {
                 places.append(place)
             }
         }
-        let deleted = stashesByBranch.keys.compactMap { $0 }.filter { !placed.contains($0) }.sorted()
+        let deleted = stashesByBranch.keys.compactMap { $0 }.filter { !placed.contains($0) }.sorted { $0.text < $1.text }
         for name in deleted {
-            places.append(place(worktree: nil, branch: nil, named: name, counting: nil, stashes: stashesByBranch[name] ?? []))
+            places.append(place(worktree: nil, branch: nil, named: name.text, counting: nil, stashes: stashesByBranch[name] ?? []))
         }
         if let stashes = stashesByBranch[nil] {
             places.append(place(worktree: nil, branch: nil, named: nil, counting: nil, stashes: stashes))
@@ -191,10 +190,20 @@ public struct KeptBranch: Hashable, Codable {
         self.tip = tip
     }
 
+    public static func == (one: Self, other: Self) -> Bool {
+        one.repository == other.repository && GitName(one.branch) == GitName(other.branch) && one.tip == other.tip
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(repository)
+        hasher.combine(GitName(branch))
+        hasher.combine(tip)
+    }
+
     /// Whether the repository read as `snapshot` has the branch at the marked commit. A mark applies only then.
     /// A branch deleted and made again at that commit, or moved and reset back, is the commit the owner decided about.
     public func holds(in snapshot: RepositorySnapshot) -> Bool {
-        belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && $0.tip == tip }
+        belongs(to: snapshot.path) && snapshot.branches.named(branch)?.tip == tip
     }
 
     /// Whether the read shows the branch at another commit, or with commits only on this Mac, so the owner's
@@ -202,7 +211,7 @@ public struct KeptBranch: Hashable, Codable {
     /// nothing would show nowhere. A read without the branch says nothing: git skips a ref it cannot read, and a
     /// deleted branch may be made again at the marked commit.
     public func lapses(in snapshot: RepositorySnapshot) -> Bool {
-        belongs(to: snapshot.path) && snapshot.branches.contains { $0.name == branch && ($0.tip != tip || $0.unpushedCommits > 0) }
+        belongs(to: snapshot.path) && snapshot.branches.named(branch).map { $0.tip != tip || $0.unpushedCommits > 0 } ?? false
     }
 
     /// The marks stored as `data`, read one by one, so an entry that does not read loses no other. A value that is
@@ -228,9 +237,9 @@ extension RepositorySnapshot {
     public func keeping(_ marks: Set<KeptBranch>) -> RepositorySnapshot {
         var snapshot = self
         let held = marks.filter { $0.holds(in: self) }.map(\.branch)
-        snapshot.keptBranches = Set(held.filter { name in branches.contains { $0.name == name && $0.unpushedCommits == 0 } })
+        snapshot.kept = Set(held.filter { branches.named($0)?.unpushedCommits == 0 }.map { GitName($0) })
         (snapshot.severity, snapshot.oldestUnsavedWork) = RepositoryScore.evaluate(
-            hasRemote: hasRemote, hasBase: baseBranch != nil, worktrees: worktrees, branches: branches, stashes: stashes, kept: snapshot.keptBranches
+            hasRemote: hasRemote, hasBase: baseBranch != nil, worktrees: worktrees, branches: branches, stashes: stashes, kept: snapshot.kept
         )
         return snapshot
     }

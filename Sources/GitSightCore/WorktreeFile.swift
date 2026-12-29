@@ -44,7 +44,7 @@ public enum WorktreeFile {
     /// The folder a file is in, open, and the file's name there. nil where a step is a link or leads up.
     private static func openFolder(of path: String, in worktreeURL: URL) -> (descriptor: Int32, name: String)? {
         // Split by byte, as the system does: a name may start with an accent, which Swift joins to the slash before it.
-        var steps = path.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+        var steps = path.steps
         // git lists a repository inside this one as a folder, with a slash at the end.
         if steps.count > 1, steps.last == "" { steps.removeLast() }
         guard !steps.contains(where: { ["", ".", ".."].contains($0) }), let name = steps.popLast() else { return nil }

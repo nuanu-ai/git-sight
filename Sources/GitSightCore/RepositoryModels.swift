@@ -145,16 +145,15 @@ public struct StashSnapshot: Equatable {
 
     /// The words the stash was saved with, without the branch git writes before them; nil for a plain
     /// `git stash`, whose message only repeats the commit it was made on.
-    public var text: String? { message.hasPrefix("WIP on ") ? nil : parsedMessage?.text ?? message }
+    public var text: String? { message.after("WIP on ") != nil ? nil : parsedMessage?.text ?? message }
 
     /// git writes "On <branch>: <message>", or "WIP on <branch>: <hash> <subject>" without one.
     /// A branch name never holds ": ".
     private var parsedMessage: (branch: String?, text: String)? {
-        guard let prefix = ["WIP on ", "On "].first(where: message.hasPrefix) else { return nil }
-        let start = message.index(message.startIndex, offsetBy: prefix.count)
-        guard let colon = message.range(of: ": ", range: start..<message.endIndex) else { return nil }
-        let branch = String(message[start..<colon.lowerBound])
-        return (branch == "(no branch)" ? nil : branch, String(message[colon.upperBound...]))
+        // Literally, or an accent after the space would hide the colon.
+        guard let rest = message.after("WIP on ") ?? message.after("On "), let colon = rest.range(of: ": ", options: .literal) else { return nil }
+        let branch = String(rest[..<colon.lowerBound])
+        return (branch == "(no branch)" ? nil : branch, String(rest[colon.upperBound...]))
     }
 }
 
@@ -263,6 +262,18 @@ public struct CommitFileSnapshot: Equatable {
         self.status = status
         self.path = path
     }
+
+    /// By the path's bytes: a commit made on Linux may hold two files whose names look the same.
+    public static func == (one: Self, other: Self) -> Bool {
+        one.status == other.status && GitName(one.path) == GitName(other.path)
+    }
+}
+
+extension [BranchSnapshot] {
+    /// The branch git knows by `name`, and by no other that looks like it.
+    func named(_ name: String) -> BranchSnapshot? {
+        first { GitName($0.name) == GitName(name) }
+    }
 }
 
 public struct RepositorySnapshot: Equatable {
@@ -286,7 +297,8 @@ public struct RepositorySnapshot: Equatable {
     public internal(set) var oldestUnsavedWork: Date?
     public internal(set) var severity: Severity
     /// Branches the owner keeps on purpose, as `keeping` found them: their unmerged or merged work counts for nothing.
-    public internal(set) var keptBranches: Set<String> = []
+    public var keptBranches: Set<String> { Set(kept.map(\.text)) }
+    var kept: Set<GitName> = []
 
     public init(
         dirtyFileCount: Int,
@@ -332,8 +344,8 @@ public struct RepositorySnapshot: Equatable {
         guard names.count == 2 else { return nil }
         // The suffix is still there when a slash follows it.
         if names[1].hasSuffix(".git") { names[1].removeLast(4) }
-        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._")
-        guard names.allSatisfy({ !["", ".", ".."].contains($0) && $0.allSatisfy(allowed.contains) }) else { return nil }
+        let allowed = Set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._".utf8)
+        guard names.allSatisfy({ !["", ".", ".."].contains($0) && $0.utf8.allSatisfy(allowed.contains) }) else { return nil }
         return URL(string: "https://github.com/\(names[0])/\(names[1])/commit/\(hash)")
     }
 }

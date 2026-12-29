@@ -64,10 +64,11 @@ public enum CommitGraph {
     /// `base` is the base's full ref, on the server if it is there, so the base's own unpushed commits count too.
     public static func ownCommits(from tip: String, base: String?, in commits: [CommitSnapshot]) -> [String] {
         let byHash = Dictionary(commits.map { ($0.fullHash, $0) }) { first, _ in first }
+        let base = base.map { GitName($0) }
         // A base whose tip is not among them is further back, and so is everything it holds: children come first.
         var queue = commits.filter { commit in
             commit.refs.contains { ref in
-                (ref.kind == .remoteBranch && "refs/remotes/\(ref.name)" == base) || (ref.kind == .branch && "refs/heads/\(ref.name)" == base)
+                (ref.kind == .remoteBranch && GitName("refs/remotes/\(ref.name)") == base) || (ref.kind == .branch && GitName("refs/heads/\(ref.name)") == base)
             }
         }.map(\.fullHash)
         var inBase = Set<String>()

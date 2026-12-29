@@ -17,7 +17,7 @@ enum RepositoryScore {
         worktrees: [WorktreeSnapshot],
         branches: [BranchSnapshot],
         stashes: [StashSnapshot],
-        kept: Set<String> = [],
+        kept: Set<GitName> = [],
         now: Date = Date()
     ) -> (severity: Severity, oldestUnsavedWork: Date?) {
         var work: [(date: Date, kind: UnsavedWork)] = []
@@ -40,7 +40,7 @@ enum RepositoryScore {
         }
         // A repository without a server gets its one notice instead.
         if hasRemote, hasBase {
-            for (branch, kind) in mergeWork(branches: branches, worktrees: worktrees) where !kept.contains(branch.name) {
+            for (branch, kind) in mergeWork(branches: branches, worktrees: worktrees) where !kept.contains(GitName(branch.name)) {
                 work.append((branch.lastCommitDate ?? now, kind))
             }
         }
@@ -55,11 +55,11 @@ enum RepositoryScore {
     /// Unpushed ones belong to the commits above. A merged branch someone is on, in the main worktree
     /// or under uncommitted edits, is in use, however old its last commit.
     static func mergeWork(branches: [BranchSnapshot], worktrees: [WorktreeSnapshot]) -> [(branch: BranchSnapshot, kind: UnsavedWork)] {
-        let inUse = Set(worktrees.filter { $0.isMain || $0.dirtyFileCount > 0 }.compactMap(\.branch))
+        let inUse = Set(worktrees.filter { $0.isMain || $0.dirtyFileCount > 0 }.compactMap { $0.branch.map { GitName($0) } })
         return branches.filter { !$0.isBase && !$0.isUnrelated && $0.unpushedCommits == 0 }
             .compactMap { branch in
                 if branch.unmergedCommits > 0 { return (branch, .unmerged) }
-                return inUse.contains(branch.name) ? nil : (branch, .leftover)
+                return inUse.contains(GitName(branch.name)) ? nil : (branch, .leftover)
             }
     }
 }
@@ -69,14 +69,14 @@ extension RepositorySnapshot {
     public var unfinishedBranches: [BranchSnapshot] {
         guard hasRemote, baseBranch != nil else { return [] }
         return RepositoryScore.mergeWork(branches: branches, worktrees: worktrees)
-            .filter { $0.kind == .unmerged && !keptBranches.contains($0.branch.name) }.map(\.branch)
+            .filter { $0.kind == .unmerged && !kept.contains(GitName($0.branch.name)) }.map(\.branch)
     }
 
     /// Merged branches still here past the usual cleanup lag. Kept branches are left out.
     public var leftoverBranches: [BranchSnapshot] {
         guard hasRemote, baseBranch != nil else { return [] }
         return RepositoryScore.mergeWork(branches: branches, worktrees: worktrees)
-            .filter { $0.kind == .leftover && !keptBranches.contains($0.branch.name) && Severity(of: .leftover, lastChanged: $0.branch.lastCommitDate ?? Date()) > .clean }
+            .filter { $0.kind == .leftover && !kept.contains(GitName($0.branch.name)) && Severity(of: .leftover, lastChanged: $0.branch.lastCommitDate ?? Date()) > .clean }
             .map(\.branch)
     }
 }

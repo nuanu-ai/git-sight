@@ -94,8 +94,7 @@ public struct RepositoryDiscovery {
     /// every worktree, so the linked one maps to it.
     private static func mainRepository(ofLinkedWorktreeAt gitURL: URL) -> URL? {
         guard let contents = try? String(contentsOf: gitURL, encoding: .utf8),
-              contents.hasPrefix("gitdir: ") else { return nil }
-        let path = contents.dropFirst("gitdir: ".count).trimmingCharacters(in: .whitespacesAndNewlines)
+              let path = contents.after("gitdir: ")?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
         let gitDirectory = URL(fileURLWithPath: path, relativeTo: gitURL.deletingLastPathComponent()).standardizedFileURL
         let worktrees = gitDirectory.deletingLastPathComponent()
         let commonDirectory = worktrees.deletingLastPathComponent()

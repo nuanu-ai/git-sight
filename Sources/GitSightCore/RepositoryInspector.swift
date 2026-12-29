@@ -12,16 +12,16 @@ public struct RepositoryInspector {
         // The first entry is the repository itself: its main worktree, or a bare repository.
         let isBare = worktreeEntries.first?.isBare ?? false
         // git remote also finds remotes in the files of git's first years; only an empty config needs it to look.
-        let hasRemote = try !config.remotes.isEmpty
+        let hasRemote = try config.hasRemote
             || !git.output(in: repositoryURL, ["remote"]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let (branches, base) = try branches(
             refs.branches, in: repositoryURL, hasRemote: hasRemote,
-            checkedOut: Set(worktreeEntries.compactMap(\.branch)), lines: refs.lines, serverDefault: refs.serverDefault
+            checkedOut: Set(worktreeEntries.compactMap { $0.branch.map(GitName.init) }), lines: refs.lines, serverDefault: refs.serverDefault
         )
         let worktrees = try worktrees(worktreeEntries, in: repositoryURL, branches: branches, mainFilters: config.filtersOff)
         // A bare repository has no worktree of its own; its HEAD still names a branch.
         let currentBranch = isBare ? refs.head?.name : worktreeEntries.first?.branch
-        let currentBranchSnapshot = branches.first { $0.name == currentBranch }
+        let currentBranchSnapshot = currentBranch.flatMap { branches.named($0) }
         let divergence = (ahead: currentBranchSnapshot?.ahead ?? 0, behind: currentBranchSnapshot?.behind ?? 0)
         // Stashes are shared by all worktrees, but `git stash` refuses to run in a bare repository.
         let stashes = refs.hasStash ? try (isBare ? worktrees.first?.path : repositoryURL).map { try self.stashes(in: $0) } ?? [] : []
@@ -249,9 +249,9 @@ public struct RepositoryInspector {
         try config(in: worktreeURL).filtersOff
     }
 
-    /// What inspect reads from config, in one call: the filters to turn off, the remotes, origin's URL as
+    /// What inspect reads from config, in one call: the filters to turn off, whether there is a remote, origin's URL as
     /// git remote get-url gives it, and whether core.bare may make the repository bare.
-    private func config(in worktreeURL: URL) throws -> (filtersOff: GitConfig, remotes: Set<String>, origin: String?, mayBeBare: Bool) {
+    private func config(in worktreeURL: URL) throws -> (filtersOff: GitConfig, hasRemote: Bool, origin: String?, mayBeBare: Bool) {
         // "<scope>\0<key>\n<value>\0" for each entry; a key set with no value has no newline.
         let result = try git.run(in: worktreeURL, [
             "config", "-z", "--show-scope", "--get-regexp", #"^(filter\..*\.(clean|smudge|process|required)|remote\..+\..+|url\..+\.insteadof|core\.bare)$"#
@@ -259,41 +259,38 @@ public struct RepositoryInspector {
         // Status 1 says that nothing matched.
         let output = result.status == 1 ? Data() : try git.checked(result, in: worktreeURL, ["config"])
         let tokens = output.split(separator: 0, omittingEmptySubsequences: false)
+        // All in bytes, as git compares them: a name may start with an accent, which Swift would join to the dot before it.
         var drivers: Set<Data> = []
-        var remotes: Set<String> = []
-        var origin: String?
-        var rewrites: [(base: String, prefix: String)] = []
+        var hasRemote = false
+        var origin: Data?
+        var rewrites: [(base: Data, prefix: Data)] = []
         var mayBeBare = false
         for index in stride(from: 0, to: tokens.count - 1, by: 2) {
-            let entry = tokens[index + 1].split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false)
-            let key = String(decoding: entry[0], as: UTF8.self)
-            let value = entry.count > 1 ? String(decoding: entry[1], as: UTF8.self) : nil
-            if key.hasPrefix("filter.") {
-                // "filter.<name>.<setting>" in bytes, up to its last dot.
+            let entry = tokens[index + 1].split(separator: UInt8(ascii: "\n"), maxSplits: 1, omittingEmptySubsequences: false).map { Data($0) }
+            let (key, value) = (entry[0], entry.count > 1 ? entry[1] : nil)
+            if key.starts(with: Data("filter.".utf8)) {
+                // "filter.<name>.<setting>", up to its last dot.
                 let isTheUsers = [Data("global".utf8), Data("system".utf8)].contains(Data(tokens[index]))
-                if !isTheUsers, let dot = entry[0].lastIndex(of: UInt8(ascii: ".")) { drivers.insert(Data(entry[0][...dot])) }
-                continue
-            }
-            // "<section>.<subsection>.<name>", where the subsection may be empty or contain dots.
-            let subsection = key.split(separator: ".", omittingEmptySubsequences: false).dropFirst().dropLast().joined(separator: ".")
-            if key.hasPrefix("remote.") {
-                remotes.insert(subsection)
-                if key == "remote.origin.url", origin == nil { origin = value }
-            } else if key.hasPrefix("url.") {
-                rewrites.append((subsection, value ?? ""))
+                if !isTheUsers, let dot = key.lastIndex(of: UInt8(ascii: ".")) { drivers.insert(key[...dot]) }
+            } else if key.starts(with: Data("remote.".utf8)) {
+                hasRemote = true
+                if key == Data("remote.origin.url".utf8), origin == nil { origin = value }
+            } else if key.starts(with: Data("url.".utf8)) {
+                // "url.<base>.insteadof", where the base has dots of its own.
+                rewrites.append((key.dropFirst("url.".utf8.count).dropLast(".insteadof".utf8.count), value ?? Data()))
             } else {
-                mayBeBare = mayBeBare || !["false", "no", "off", "0"].contains(value?.lowercased() ?? "true")
+                mayBeBare = mayBeBare || !["false", "no", "off", "0"].contains(value.map { String(decoding: $0, as: UTF8.self).lowercased() } ?? "true")
             }
         }
         // url.<base>.insteadOf: the longest prefix that matches is replaced by its base; the first of equals wins.
-        if let url = origin, let rewrite = rewrites.filter({ url.hasPrefix($0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) {
+        if let url = origin, let rewrite = rewrites.filter({ url.starts(with: $0.prefix) }).max(by: { $0.prefix.count < $1.prefix.count }) {
             origin = rewrite.base + url.dropFirst(rewrite.prefix.count)
         }
         let filtersOff = drivers.flatMap { driver in
             ["clean", "smudge", "process"].map { (key: driver + Data($0.utf8), value: "") }
                 + [(key: driver + Data("required".utf8), value: "false")]
         }
-        return (filtersOff, remotes, origin, mayBeBare)
+        return (filtersOff, hasRemote, origin.map { String(decoding: $0, as: UTF8.self) }, mayBeBare)
     }
 
     /// Uncommitted files of one worktree; untracked files have status "?".
@@ -424,8 +421,8 @@ public struct RepositoryInspector {
             // An upstream deleted on the server names nothing; git skips it rather than fail. A line on this Mac,
             // a local base or upstream, is a tip too, so its commits the server lacks are marked.
             tips = head + branches.map { $0[0] } + detached.map(\.head) + stashBases
-                + ["--ignore-missing"] + lines.filter { $0.hasPrefix("refs/heads/") }
-            others = lines.filter { !$0.hasPrefix("refs/heads/") }
+                + ["--ignore-missing"] + lines.filter { $0.after("refs/heads/") != nil }
+            others = lines.filter { $0.after("refs/heads/") == nil }
         }
         var commits = try marked(history(in: repositoryURL, revisions: tips + others, limit: limit), tips: tips, in: repositoryURL)
         for (name, head) in detached {
@@ -440,17 +437,14 @@ public struct RepositoryInspector {
     static func refs(_ decoration: String) -> [CommitRef] {
         // Entries are separated by ", "; a ref name may contain a comma but never a space.
         decoration.components(separatedBy: ", ").compactMap { part in
-            var name = part.trimmingCharacters(in: .whitespaces)
-            let isHead = name.hasPrefix("HEAD -> ")
-            if isHead { name.removeFirst("HEAD -> ".count) }
-            if name.hasPrefix("tag: ") { name.removeFirst("tag: ".count) }
+            let current = part.after("HEAD -> ")
+            let name = current ?? part.after("tag: ") ?? part
             if name == "HEAD" { return CommitRef(kind: .head, name: name, isHead: true) }
-            for (prefix, kind) in [("refs/heads/", CommitRef.Kind.branch), ("refs/remotes/", .remoteBranch), ("refs/tags/", .tag)]
-            where name.hasPrefix(prefix) {
-                let short = String(name.dropFirst(prefix.count))
+            for (prefix, kind) in [("refs/heads/", CommitRef.Kind.branch), ("refs/remotes/", .remoteBranch), ("refs/tags/", .tag)] {
+                guard let short = name.after(prefix) else { continue }
                 // origin/HEAD only repeats which branch the server calls default.
-                if kind == .remoteBranch, short.hasSuffix("/HEAD") { return nil }
-                return CommitRef(kind: kind, name: short, isHead: isHead)
+                if kind == .remoteBranch, short.before("/HEAD") != nil { return nil }
+                return CommitRef(kind: kind, name: short, isHead: current != nil)
             }
             // Other refs, such as refs/stash, are not branches.
             return nil
@@ -508,7 +502,7 @@ public struct RepositoryInspector {
     /// The main worktree on a branch with no linked worktrees is all `worktree list` would print, so it is
     /// put together here, as git does: the real path of .git, less "/.git". Anything else asks git.
     private func worktreeEntries(
-        in repositoryURL: URL, head: (name: String, commit: String)?, config: (filtersOff: GitConfig, remotes: Set<String>, origin: String?, mayBeBare: Bool)
+        in repositoryURL: URL, head: (name: String, commit: String)?, config: (filtersOff: GitConfig, hasRemote: Bool, origin: String?, mayBeBare: Bool)
     ) throws -> [(path: URL, head: String?, branch: String?, isBare: Bool)] {
         let gitURL = repositoryURL.appendingPathComponent(".git")
         var isDirectory: ObjCBool = false
@@ -518,7 +512,7 @@ public struct RepositoryInspector {
            let real = realpath(gitURL.path, nil) {
             defer { free(real) }
             let path = String(cString: real)
-            return [(URL(fileURLWithPath: path.hasSuffix("/.git") ? String(path.dropLast("/.git".count)) : path, isDirectory: true), head.commit, head.name, false)]
+            return [(URL(fileURLWithPath: path.before("/.git") ?? path, isDirectory: true), head.commit, head.name, false)]
         }
         return try worktreeEntries(in: repositoryURL)
     }
@@ -538,13 +532,13 @@ public struct RepositoryInspector {
             if line.isEmpty {
                 if let path { entries.append((URL(fileURLWithPath: path, isDirectory: true), head, branch, isBare)) }
                 (path, head, branch, isBare) = (nil, nil, nil, false)
-            } else if line.hasPrefix("worktree ") {
-                path = String(line.dropFirst("worktree ".count))
-            } else if line.hasPrefix("HEAD ") {
-                head = String(line.dropFirst("HEAD ".count))
-                guard head.map(Self.isHash) == true else { throw Self.parseError(String(line)) }
-            } else if line.hasPrefix("branch refs/heads/") {
-                branch = String(line.dropFirst("branch refs/heads/".count))
+            } else if let listed = line.after("worktree ") {
+                path = listed
+            } else if let hash = line.after("HEAD ") {
+                guard Self.isHash(hash) else { throw Self.parseError(String(line)) }
+                head = hash
+            } else if let name = line.after("branch refs/heads/") {
+                branch = name
             } else if line == "bare" {
                 isBare = true
             }
@@ -566,10 +560,10 @@ public struct RepositoryInspector {
     ) throws -> [WorktreeSnapshot] {
         // A bare repository is listed first but has no files; its linked worktrees are not main.
         let present = entries.enumerated().filter { _, entry in !entry.isBare && Self.isCheckedOut(entry.path) }
-        let branchDates = Dictionary(branches.map { ($0.name, $0.lastCommitDate) }) { first, _ in first }
+        let branchDates = Dictionary(branches.map { (GitName($0.name), $0.lastCommitDate) }) { first, _ in first }
         // A worktree on a branch was last active at the branch's last commit; one call dates every other HEAD.
         let undated = present.compactMap { _, entry -> String? in
-            guard let head = entry.head, head.contains(where: { $0 != "0" }), entry.branch.flatMap({ branchDates[$0] ?? nil }) == nil else { return nil }
+            guard let head = entry.head, head.contains(where: { $0 != "0" }), entry.branch.flatMap({ branchDates[GitName($0)] ?? nil }) == nil else { return nil }
             return head
         }
         var headDates: [String: Date] = [:]
@@ -595,8 +589,8 @@ public struct RepositoryInspector {
                 isMain: index == 0,
                 dirtyFileCount: dirty.count,
                 dirtyModifiedAt: dirty.modifiedAt,
-                lastActivity: entry.branch.flatMap { branchDates[$0] ?? nil } ?? entry.head.flatMap { headDates[$0] },
-                behind: branches.first { $0.name == entry.branch }?.behind ?? 0,
+                lastActivity: entry.branch.flatMap { branchDates[GitName($0)] ?? nil } ?? entry.head.flatMap { headDates[$0] },
+                behind: entry.branch.flatMap { branches.named($0) }?.behind ?? 0,
                 unpushedCommits: detachedCommits,
                 // A branch with no commits yet is listed at a hash of zeros.
                 head: entry.head.flatMap { $0.contains { $0 != "0" } ? $0 : nil }
@@ -626,7 +620,7 @@ public struct RepositoryInspector {
         }
         bases += ["main", "master"].compactMap { listed["refs/heads/\($0)"].map { ($0[0], $0[1]) } }
         // Pull requests may land in an integration branch on the same server, which the default branch takes at a release.
-        if let first = bases.first, let remote = ["upstream", "origin"].first(where: { first.ref.hasPrefix("refs/remotes/\($0)/") }) {
+        if let first = bases.first, let remote = ["upstream", "origin"].first(where: { first.ref.after("refs/remotes/\($0)/") != nil }) {
             // A server whose HEAD is develop, as git-flow sets it, still releases from main; develop stays a candidate.
             let onLine = Self.integrationNames.contains { first.ref == "refs/remotes/\(remote)/\($0)" }
             let release = onLine ? ["main", "master"].compactMap({ listed["refs/remotes/\(remote)/\($0)"].map { ($0[0], $0[1]) } }).first : nil
@@ -636,14 +630,15 @@ public struct RepositoryInspector {
         }
         let lines = bases.map { base in
             // refs/heads/<name> or refs/remotes/<remote>/<name>; the name may have slashes of its own.
-            let parts = base.ref.split(separator: "/", maxSplits: base.ref.hasPrefix("refs/heads/") ? 2 : 3)
-            return Base(ref: base.ref, name: String(parts[parts.count - 1]), commit: base.commit)
+            let steps = base.ref.steps
+            let name = steps.dropFirst(min(base.ref.after("refs/heads/") == nil ? 3 : 2, steps.count - 1)).joined(separator: "/")
+            return Base(ref: base.ref, name: name, commit: base.commit)
         }
-        let branches = records.filter { $0[0].hasPrefix("refs/heads/") }
-        let head = branches.first { $0[3] == "*" }.map { (name: String($0[0].dropFirst("refs/heads/".count)), commit: $0[1]) }
+        let branches = records.filter { $0[0].after("refs/heads/") != nil }
+        let head = branches.first { $0[3] == "*" }.flatMap { record in record[0].after("refs/heads/").map { (name: $0, commit: record[1]) } }
         // The branch the server's HEAD names, by its name on the server.
         let serverDefault = ["upstream", "origin"].lazy.compactMap { remote in
-            listed["refs/remotes/\(remote)/HEAD"].flatMap { $0[2].hasPrefix("refs/remotes/\(remote)/") ? String($0[2].dropFirst("refs/remotes/\(remote)/".count)) : nil }
+            listed["refs/remotes/\(remote)/HEAD"].flatMap { $0[2].after("refs/remotes/\(remote)/") }
         }.first
         return (branches, lines, listed["refs/stash"] != nil, head, serverDefault)
     }
@@ -654,14 +649,13 @@ public struct RepositoryInspector {
     /// at a release. A branch was started from a line when it holds the line's own first-parent commits, those
     /// the other line lacks; a line that only tries work out takes features in as second parents and started none.
     /// The base is the line more of the pushed branches were started from than from the default branch.
-    private func base(of lines: [Base], voters: [String], in repositoryURL: URL) throws -> Base? {
+    private func base(of lines: [Base], voters: [GitName], in repositoryURL: URL) throws -> Base? {
         guard let first = lines.first, !voters.isEmpty else { return lines.first }
         func started(from line: Base, not other: Base) throws -> Int {
             // Holding any commit of the line's own first-parent chain means holding the oldest one.
             let chain = try git.output(in: repositoryURL, ["rev-list", "--first-parent", "--reverse", line.ref, "--not", other.ref, "--"])
             guard let oldest = chain.split(separator: "\n").first else { return 0 }
-            let holders = Set(try git.output(in: repositoryURL, ["for-each-ref", "--contains=\(oldest)", "--format=%(refname)", "refs/heads"])
-                .split(separator: "\n").map(String.init))
+            let holders = try branches("--contains=\(oldest)", in: repositoryURL)
             return voters.count(where: holders.contains)
         }
         var base = first
@@ -674,6 +668,11 @@ public struct RepositoryInspector {
         return base
     }
 
+    /// The full names of the local branches that `condition` holds for.
+    private func branches(_ condition: String, in repositoryURL: URL) throws -> Set<GitName> {
+        Set(try git.output(in: repositoryURL, ["for-each-ref", condition, "--format=%(refname)", "refs/heads"]).split(separator: "\n").map { GitName($0) })
+    }
+
     private struct Base {
         let ref: String
         let name: String
@@ -681,23 +680,23 @@ public struct RepositoryInspector {
     }
 
     private func branches(
-        _ records: [[String]], in repositoryURL: URL, hasRemote: Bool, checkedOut: Set<String>, lines: [Base], serverDefault: String?
+        _ records: [[String]], in repositoryURL: URL, hasRemote: Bool, checkedOut: Set<GitName>, lines: [Base], serverDefault: String?
     ) throws -> (branches: [BranchSnapshot], base: Base?) {
         // A branch level with or behind its upstream on a remote has no commits only here.
-        let synced = records.map { $0[7].hasPrefix("refs/remotes/") && $0[6] != "[gone]" && !$0[6].contains("ahead") }
+        let synced = records.map { $0[7].after("refs/remotes/") != nil && $0[6] != "[gone]" && !$0[6].contains("ahead") }
         let unpushed = hasRemote && synced.contains(false) ? try unpushedCounts(in: repositoryURL) : nil
         let unpushedCounts = try zip(records, synced).map { fields, synced in
             synced ? 0 : try unpushed?(fields[1]) ?? Self.count(git.output(in: repositoryURL, ["rev-list", "--count", fields[0], "--not", "--remotes", "--"]))
         }
         // Branches named like a line take no part in choosing the base: one of them may be that line.
-        let named = records.map { fields in lines.contains { fields[0] == "refs/heads/\($0.name)" } }
-        let voters = records.indices.filter { !named[$0] && unpushedCounts[$0] == 0 }.map { records[$0][0] }
+        let named = records.map { fields in lines.contains { GitName(fields[0]) == GitName("refs/heads/\($0.name)") } }
+        let voters = records.indices.filter { !named[$0] && unpushedCounts[$0] == 0 }.map { GitName(records[$0][0]) }
         let base = try self.base(of: lines, voters: voters, in: repositoryURL)
         // The local branch of the base's name is the base itself, and the default branch's is the release line.
         // Not every branch tracking them is: one started from origin/main tracks origin/main too.
         // The local branch of the server's default is the repository's own line too, whichever line is the base.
         let isBase = records.map { fields in
-            [lines.first?.name, base?.name, serverDefault].contains { $0.map { fields[0] == "refs/heads/\($0)" } ?? false }
+            [lines.first?.name, base?.name, serverDefault].contains { $0.map { GitName(fields[0]) == GitName("refs/heads/\($0)") } ?? false }
         }
         // Work on no remote is counted as such; only work the server has is checked against the base.
         let checked = records.indices.map { !isBase[$0] && unpushedCounts[$0] == 0 }
@@ -706,53 +705,52 @@ public struct RepositoryInspector {
         // Work the default branch took is done, though the base may not have it yet: a hotfix before develop takes it in.
         let landed = try candidates.flatMap { base in
             try lines.first.flatMap { first in
-                first.ref == base.ref ? nil : Set(try git.output(in: repositoryURL, ["for-each-ref", "--merged=\(first.ref)", "--format=%(refname)", "refs/heads"])
-                    .split(separator: "\n").map(String.init))
+                first.ref == base.ref ? nil : try branches("--merged=\(first.ref)", in: repositoryURL)
             }
         } ?? []
         // An older git lists the branches the base lacks anything of, and those get their commits counted one by one.
         let notMerged = try candidates.flatMap { base in
-            ahead != nil ? nil : Set(try git.output(in: repositoryURL, ["for-each-ref", "--no-merged=\(base.ref)", "--format=%(refname)", "refs/heads"])
-                .split(separator: "\n").map(String.init))
+            ahead != nil ? nil : try branches("--no-merged=\(base.ref)", in: repositoryURL)
         } ?? []
         let counted = try records.indices.map { index in
             let fields = records[index]
-            let ref = fields[0]
+            let (ref, name) = (fields[0], GitName(fields[0]))
             var unmerged = 0
             var merged: BranchSnapshot.Merged?
             if let base, checked[index] {
                 // Commits the base lacks; a branch the first line took has none left to merge either way.
-                let lacking = try ahead.map { $0[ref] ?? 0 }
-                    ?? (notMerged.contains(ref) ? Self.count(git.output(in: repositoryURL, ["rev-list", "--count", ref, "--not", base.ref, "--"])) : 0)
+                let lacking = try ahead.map { $0[name] ?? 0 }
+                    ?? (notMerged.contains(name) ? Self.count(git.output(in: repositoryURL, ["rev-list", "--count", ref, "--not", base.ref, "--"])) : 0)
                 if lacking == 0 {
                     merged = .inBase
-                } else if landed.contains(ref), let first = lines.first {
+                } else if landed.contains(name), let first = lines.first {
                     merged = .inLine(first.name)
                 } else {
                     unmerged = lacking
                 }
             }
-            return (fields: fields, name: String(ref.dropFirst("refs/heads/".count)), unpushed: unpushedCounts[index], isBase: isBase[index], unmerged: unmerged, merged: merged)
+            return (fields: fields, name: ref.after("refs/heads/") ?? ref, unpushed: unpushedCounts[index], isBase: isBase[index], unmerged: unmerged, merged: merged)
         }
         let merges = try base.map { base in
             try self.merges(of: counted.filter { $0.unmerged > 0 }.map { (ref: $0.fields[0], commit: $0.fields[1]) }, into: base, in: repositoryURL)
         } ?? [:]
         return (counted.map { branch in
             let fields = branch.fields
+            let merge = merges[GitName(fields[0])]
             return BranchSnapshot(
                 name: branch.name,
                 upstream: fields[4].isEmpty ? nil : fields[4],
                 ahead: Self.trackCount("ahead", in: fields[6]),
                 behind: Self.trackCount("behind", in: fields[6]),
                 lastCommitDate: Self.date(from: fields[5]),
-                hasWorktree: checkedOut.contains(branch.name),
+                hasWorktree: checkedOut.contains(GitName(branch.name)),
                 unpushedCommits: branch.unpushed,
                 upstreamGone: fields[6] == "[gone]",
                 isBase: branch.isBase,
-                unmergedCommits: merges[fields[0]] == .squashed ? 0 : branch.unmerged,
-                isUnrelated: merges[fields[0]] == .unrelated,
+                unmergedCommits: merge == .squashed ? 0 : branch.unmerged,
+                isUnrelated: merge == .unrelated,
                 tip: fields[1],
-                merged: merges[fields[0]] == .squashed ? .sameChanges : branch.merged
+                merged: merge == .squashed ? .sameChanges : branch.merged
             )
         }, base)
     }
@@ -791,17 +789,17 @@ public struct RepositoryInspector {
     /// The commits each branch has that `base` lacks, which git 2.41 counts for all branches in one pass;
     /// nil from an older git, which fails the format. `base` is a commit's hash: a ref's name may hold ")%(" and
     /// more of a format, and git runs a program for some of those.
-    private func commitsAhead(of base: String, in repositoryURL: URL) throws -> [String: Int]? {
+    private func commitsAhead(of base: String, in repositoryURL: URL) throws -> [GitName: Int]? {
         let result = try git.run(in: repositoryURL, ["for-each-ref", "--format=%(refname)%1F%(ahead-behind:\(base))", "refs/heads"])
         guard result.status == 0 else { return nil }
-        var counts: [String: Int] = [:]
+        var counts: [GitName: Int] = [:]
         for line in String(decoding: result.standardOutput, as: UTF8.self).split(separator: "\n") {
             // "<ahead> <behind>", empty for a ref that names no commit, as one written by hand may.
             let fields = line.split(separator: "\u{1F}", omittingEmptySubsequences: false)
             guard fields.count == 2 else { throw Self.parseError(String(line)) }
             if fields[1].isEmpty { continue }
             guard let count = Int(fields[1].prefix { $0 != " " }) else { throw Self.parseError(String(line)) }
-            counts[String(fields[0])] = count
+            counts[GitName(fields[0])] = count
         }
         return counts
     }
@@ -837,22 +835,22 @@ public struct RepositoryInspector {
     /// since it left the base read, after some commit of the base's own line since, as the branch left it.
     /// Only reads, unlike a trial merge, which writes objects. A branch that touched over a thousand files,
     /// or one git cannot compare, as in a partial clone missing the trees, is left as not merged.
-    private func merges(of candidates: [(ref: String, commit: String)], into base: Base, in repositoryURL: URL) throws -> [String: Merge] {
-        var merges: [String: Merge] = [:]
-        var pending: [(ref: String, key: String, commit: String, mergeBase: String, held: [String: String], wanted: [String: String], paths: Set<String>)] = []
+    private func merges(of candidates: [(ref: String, commit: String)], into base: Base, in repositoryURL: URL) throws -> [GitName: Merge] {
+        var merges: [GitName: Merge] = [:]
+        var pending: [(ref: String, key: String, commit: String, mergeBase: String, held: [GitName: String], wanted: [GitName: String], paths: Set<GitName>)] = []
         func settle(_ ref: String, _ key: String, _ merge: Merge) {
-            merges[ref] = merge
+            merges[GitName(ref)] = merge
             Self.knownMerges[key] = merge
         }
         for (ref, commit) in candidates {
             let key = "\(repositoryURL.path)\0\(commit)\0\(base.commit)"
             if let known = Self.knownMerges[key] {
-                merges[ref] = known
+                merges[GitName(ref)] = known
                 continue
             }
             guard let output = try git.optionalOutput(in: repositoryURL, ["merge-base", base.commit, commit]) else {
                 // Not kept: a shallow clone, once deepened, may find the history in common with no commit moved.
-                merges[ref] = .unrelated
+                merges[GitName(ref)] = .unrelated
                 continue
             }
             let mergeBase = output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -860,8 +858,8 @@ public struct RepositoryInspector {
             let changed = try git.run(in: repositoryURL, ["diff-tree", "-r", "--raw", "--no-abbrev", "--no-renames", "-z", mergeBase, commit, "--"])
             guard changed.status == 0 else { continue }
             let changes = Self.rawCommits(changed.standardOutput)[0].changes
-            var held: [String: String] = [:]
-            var wanted: [String: String] = [:]
+            var held: [GitName: String] = [:]
+            var wanted: [GitName: String] = [:]
             for change in changes {
                 held[change.path] = change.before
                 wanted[change.path] = change.after
@@ -901,7 +899,7 @@ public struct RepositoryInspector {
             ])
             if walk.status == 0 {
                 // Only the files some branch changed are kept.
-                let kept = pending.reduce(into: Set<String>()) { $0.formUnion($1.paths) }
+                let kept = pending.reduce(into: Set<GitName>()) { $0.formUnion($1.paths) }
                 line = Self.rawCommits(walk.standardOutput, keeping: kept).dropFirst().compactMap { commit in
                     commit.header.first.map { ($0, commit.header.dropFirst().first, commit.changes) }
                 }
@@ -928,15 +926,15 @@ public struct RepositoryInspector {
 
     /// Whether the base's tip reads every one of `paths` as `branch` does; nil when git cannot compare.
     /// A failed or cancelled call throws, so no answer is kept from it.
-    private func holdsAtTip(_ branch: String, paths: Set<String>, base: String, in repositoryURL: URL) throws -> Bool? {
-        let result = try git.run(in: repositoryURL, ["diff-tree", "--quiet", "-r", base, branch, "--"] + paths.map { ":(literal)\($0)" })
+    private func holdsAtTip(_ branch: String, paths: Set<GitName>, base: String, in repositoryURL: URL) throws -> Bool? {
+        let result = try git.run(in: repositoryURL, ["diff-tree", "--quiet", "-r", base, branch, "--"] + paths.map { Self.literal($0.text) })
         return result.status == 0 ? true : result.status == 1 ? false : nil
     }
 
     /// The check for one branch alone: the base's tip, then the base's line since the branch left it, read
     /// for the branch's files only. nil when git cannot compare.
     private func isSquashed(
-        _ branch: String, held: [String: String], wanted: [String: String], paths: Set<String>,
+        _ branch: String, held: [GitName: String], wanted: [GitName: String], paths: Set<GitName>,
         since mergeBase: String, into base: String, in repositoryURL: URL
     ) throws -> Bool? {
         guard let atTip = try holdsAtTip(branch, paths: paths, base: base, in: repositoryURL) else { return nil }
@@ -945,7 +943,7 @@ public struct RepositoryInspector {
         let walk = try git.run(in: repositoryURL, [
             "log", "--first-parent", "--diff-merges=first-parent", "--reverse", "--raw", "--no-abbrev", "--no-renames", "-z",
             "--format=%x01", base, "--not", mergeBase, "--"
-        ] + paths.map { ":(literal)\($0)" })
+        ] + paths.map { Self.literal($0.text) })
         guard walk.status == 0 else { return nil }
         let line = Self.rawCommits(walk.standardOutput).dropFirst().map(\.changes)
         return Self.reaches(wanted, from: held, through: line, paths: paths)
@@ -953,7 +951,7 @@ public struct RepositoryInspector {
 
     /// Whether files that start as `held` read as `wanted` after one of `commits`, applied in order.
     private static func reaches(
-        _ wanted: [String: String], from held: [String: String], through commits: [[Change]], paths: Set<String>
+        _ wanted: [GitName: String], from held: [GitName: String], through commits: [[Change]], paths: Set<GitName>
     ) -> Bool {
         var held = held
         var differing = paths.filter { held[$0] != wanted[$0] }
@@ -972,13 +970,13 @@ public struct RepositoryInspector {
     }
 
     /// A file before and after a change, as its mode and blob: making a script executable changes it too.
-    private typealias Change = (before: String?, after: String?, path: String)
+    private typealias Change = (before: String?, after: String?, path: GitName)
 
     /// `--raw -z` output in commits, where the format starts each with \u{1}, then its hash and parents;
     /// changes before any such start come first, under no header. A change is ":<old mode> <new mode>
     /// <old blob> <new blob> <status>", then the path. A blob of zeros, as on the missing side of an added
     /// or deleted file, reads as nil. With `kept`, changes to other paths are left out.
-    private static func rawCommits(_ output: Data, keeping kept: Set<String>? = nil) -> [(header: [String], changes: [Change])] {
+    private static func rawCommits(_ output: Data, keeping kept: Set<GitName>? = nil) -> [(header: [String], changes: [Change])] {
         output.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [(header: [String], changes: [Change])] in
             var commits: [(header: [String], changes: [Change])] = [([], [])]
             func text(_ field: Slice<UnsafeRawBufferPointer>) -> String { String(decoding: field, as: UTF8.self) }
@@ -987,7 +985,7 @@ public struct RepositoryInspector {
             for token in bytes.split(separator: 0, omittingEmptySubsequences: false) {
                 if let fields = change.map({ $0.split(separator: UInt8(ascii: " ")) }) {
                     change = nil
-                    let path = text(token)
+                    let path = GitName(text(token))
                     guard fields.count == 5, kept?.contains(path) ?? true else { continue }
                     let file = { (mode: Slice<UnsafeRawBufferPointer>, blob: Slice<UnsafeRawBufferPointer>) in
                         blob.allSatisfy { $0 == UInt8(ascii: "0") } ? nil : text(mode) + " " + text(blob)
@@ -1071,7 +1069,8 @@ public struct RepositoryInspector {
     private func webURL(from remote: String) -> URL? {
         let remote = remote.trimmingCharacters(in: .whitespacesAndNewlines)
         var page = URLComponents()
-        if remote.contains("://") {
+        // Marks are found by byte: Swift joins an accent to the one before it.
+        if remote.range(of: "://", options: .literal) != nil {
             guard let components = URLComponents(string: remote), let scheme = components.scheme?.lowercased(), components.host?.isEmpty == false else { return nil }
             switch scheme {
             case "http", "https":
@@ -1088,19 +1087,19 @@ public struct RepositoryInspector {
             return page.url
         }
         // "[user@]host:path". With a slash before the colon it is a folder.
-        guard let colon = remote.firstIndex(of: ":") else { return nil }
-        let server = remote[..<colon]
-        let host = server.lastIndex(of: "@").map { server[server.index(after: $0)...] } ?? server
-        let path = remote[remote.index(after: colon)...].drop { $0 == "/" }
-        guard !server.contains("/"), !host.isEmpty, !path.isEmpty else { return nil }
+        guard let colon = remote.utf8.firstIndex(of: UInt8(ascii: ":")) else { return nil }
+        let server = remote.utf8[..<colon]
+        let host = server.lastIndex(of: UInt8(ascii: "@")).map { server[server.index(after: $0)...] } ?? server
+        let path = remote.utf8[colon...].dropFirst().drop { $0 == UInt8(ascii: "/") }
+        guard !server.contains(UInt8(ascii: "/")), !host.isEmpty, !path.isEmpty else { return nil }
         page.scheme = "https"
-        page.host = String(host)
-        page.path = "/" + Self.removingGitSuffix(String(path))
+        page.host = String(decoding: host, as: UTF8.self)
+        page.path = "/" + Self.removingGitSuffix(String(decoding: path, as: UTF8.self))
         return page.url
     }
 
     private static func removingGitSuffix(_ path: String) -> String {
-        path.hasSuffix(".git") ? String(path.dropLast(4)) : path
+        path.before(".git") ?? path
     }
 
     /// Reads output printed as `count` values to a record, each ending in NUL, and a newline between records.
@@ -1121,18 +1120,18 @@ public struct RepositoryInspector {
     /// A hash, ref or stash as an argument of git. git reads one that starts with a dash as an option, and
     /// `--output=<path>` writes a file, so such a name goes no further. Nor does a ref with an expression in it.
     private static func revision(_ name: String) throws -> String {
-        guard let first = name.utf8.first, first != UInt8(ascii: "-"), !name.hasPrefix("refs/") || isRefName(name) else { throw parseError(name) }
+        guard let first = name.utf8.first, first != UInt8(ascii: "-"), name.after("refs/") == nil || isRefName(name) else { throw parseError(name) }
         return name
     }
 
     /// Whether git allows a ref of this name, by the rules of git check-ref-format. What it forbids is what gives a
     /// revision another meaning, as in `refs/heads/main~1`.
     private static func isRefName(_ name: String) -> Bool {
-        let steps = name.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
+        let steps = name.steps
         return steps.count > 1 && steps[0] == "refs"
-            && steps.allSatisfy { !$0.isEmpty && !$0.hasPrefix(".") && !$0.hasSuffix(".lock") }
+            && steps.allSatisfy { !$0.isEmpty && $0.after(".") == nil && $0.before(".lock") == nil }
             // Literally, or an accent after the dots would hide them.
-            && !name.hasSuffix(".") && ["..", "@{"].allSatisfy { name.range(of: $0, options: .literal) == nil }
+            && name.before(".") == nil && ["..", "@{"].allSatisfy { name.range(of: $0, options: .literal) == nil }
             && name.unicodeScalars.allSatisfy { $0.value > 32 && $0.value != 127 && !"~^:?*[\\".unicodeScalars.contains($0) }
     }
 
