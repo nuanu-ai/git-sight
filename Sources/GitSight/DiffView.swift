@@ -2,7 +2,8 @@ import AppKit
 import GitSightCore
 import SwiftUI
 
-/// The pane under the graph or the file list: one file's diff, opened by a click on the file.
+/// The pane under the graph or the file list: one file's diff, or its picture before and after,
+/// opened by a click on the file.
 struct DiffPane: View {
     let file: CommitFileSnapshot
     /// Nil while it loads.
@@ -31,7 +32,7 @@ struct DiffPane: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if let diff, !diff.isBinary {
+            if let diff, !diff.isBinary, diff.images?.isShown != true {
                 // What changed at a glance; a side with nothing is left out.
                 let added = diff.lines.count { $0.kind == .added }
                 let removed = diff.lines.count { $0.kind == .removed }
@@ -58,16 +59,140 @@ struct DiffPane: View {
         if let error {
             ContentUnavailableView("Couldn't read the diff", systemImage: "exclamationmark.triangle", description: Text(error))
         } else if let diff {
-            if diff.isBinary {
-                ContentUnavailableView("Binary file", systemImage: "doc", description: Text("There are no lines to compare."))
-            } else if diff.lines.isEmpty {
-                ContentUnavailableView("The text is the same", systemImage: "doc", description: Text("Only the file's permissions or mode changed."))
+            if let images = diff.images, images.isShown {
+                PictureDiff(images: images)
             } else {
-                DiffLines(diff: diff)
+                VStack(spacing: 0) {
+                    if diff.images != nil {
+                        // The lines below are the pointer's own.
+                        Text("This picture is stored in Git LFS. Only a pointer to it is here.")
+                            .textRole(.secondary)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                        Divider()
+                    }
+                    text(diff)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         } else {
             ProgressView().controlSize(.small)
         }
+    }
+
+    @ViewBuilder
+    private func text(_ diff: FileDiff) -> some View {
+        if diff.isBinary {
+            ContentUnavailableView("Binary file", systemImage: "doc", description: Text("There are no lines to compare."))
+        } else if diff.lines.isEmpty {
+            ContentUnavailableView("The text is the same", systemImage: "doc", description: Text("Only the file's permissions or mode changed."))
+        } else {
+            DiffLines(diff: diff)
+        }
+    }
+}
+
+private extension ImageDiff {
+    /// Whether a side has a picture, or one too large to show. Pointers alone read better as the text they are.
+    var isShown: Bool {
+        [before, after].contains { side in
+            switch side {
+            case .picture, .tooManyBytes, .tooManyPixels: return true
+            case .lfsPointer, .notAPicture, nil: return false
+            }
+        }
+    }
+}
+
+/// The picture before and after, side by side as VS Code shows them; one picture for a file added or deleted.
+private struct PictureDiff: View {
+    let images: ImageDiff
+
+    var body: some View {
+        HStack(spacing: 16) {
+            if let before = images.before {
+                side(before, name: images.after == nil ? "Deleted" : "Before")
+            }
+            if let after = images.after {
+                side(after, name: images.before == nil ? "New" : "After")
+            }
+        }
+        .padding(16)
+    }
+
+    private func side(_ version: ImageVersion, name: String) -> some View {
+        VStack(spacing: 8) {
+            switch version {
+            case .picture(let image, let width, let height, let bytes):
+                // One point for each pixel at most, as VS Code shows it, and less where the pane is smaller.
+                Image(image, scale: 1, label: Text("Picture, \(name.lowercased())"))
+                    .resizable()
+                    .interpolation(.high)
+                    .background { Checkerboard() }
+                    .frame(maxWidth: CGFloat(width), maxHeight: CGFloat(height))
+                    .aspectRatio(CGSize(width: width, height: height), contentMode: .fit)
+                caption(name, "\(width) × \(height)", Self.size(bytes))
+            case .tooManyBytes(let bytes):
+                note("Too large to show", "Pictures over \(Self.size(ImageVersion.byteLimit)) are not loaded.")
+                caption(name, Self.size(bytes))
+            case .tooManyPixels(let width, let height):
+                note("Too large to show", "Pictures over \(ImageVersion.pixelLimit / 1_000_000) megapixels are not loaded.")
+                caption(name, "\(width) × \(height)")
+            case .lfsPointer:
+                note("Stored in Git LFS", "Only a pointer to the picture is here.")
+                caption(name)
+            case .notAPicture:
+                note("Not a picture", "The file's contents don't match its name.")
+                caption(name)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func note(_ title: String, _ text: String) -> some View {
+        VStack(spacing: 4) {
+            Text(title).fontWeight(.semibold)
+            Text(text)
+                .textRole(.secondary)
+                .foregroundStyle(.secondary)
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    /// On one line, or with the name over the sizes where the pane is narrow.
+    private func caption(_ name: String, _ sizes: String...) -> some View {
+        let sizes = sizes.joined(separator: " · ")
+        return ViewThatFits(in: .horizontal) {
+            Text(sizes.isEmpty ? name : "\(name) · \(sizes)")
+            VStack(spacing: 2) {
+                Text(name)
+                Text(sizes)
+            }
+        }
+        .textRole(.secondary)
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private static func size(_ bytes: Int) -> String {
+        Int64(bytes).formatted(.byteCount(style: .file))
+    }
+}
+
+/// Behind a picture, so what is transparent in it reads as such in light and dark.
+private struct Checkerboard: View {
+    var body: some View {
+        Image(size: CGSize(width: 16, height: 16)) { context in
+            context.fill(Path(CGRect(x: 0, y: 0, width: 16, height: 16)), with: .color(.gray.opacity(0.12)))
+            for origin in [CGPoint.zero, CGPoint(x: 8, y: 8)] {
+                context.fill(Path(CGRect(origin: origin, size: CGSize(width: 8, height: 8))), with: .color(.gray.opacity(0.2)))
+            }
+        }
+        .resizable(resizingMode: .tile)
+        .accessibilityHidden(true)
     }
 }
 
