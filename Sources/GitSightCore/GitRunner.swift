@@ -24,7 +24,7 @@ struct GitRunner {
         let command = [
             executable, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
             "-c", "log.showSignature=false", "-c", "i18n.logOutputEncoding=UTF-8", "-C", repositoryURL.path
-        ] + arguments
+        ] + (Self.takesNamesFromDisk(arguments, in: repositoryURL) ? [] : ["-c", "core.precomposeunicode=false"]) + arguments
         var environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
         // A partial clone would fetch missing objects from the server and write them in; reading fails instead.
         // GIT_NO_LAZY_FETCH needs git 2.45; an empty GIT_ALLOW_PROTOCOL forbids every transport on any git,
@@ -254,6 +254,19 @@ struct GitRunner {
         while waitpid(pid, status, 0) == -1 && errno == EINTR {}
     }
 
+    /// Whether a call lists names from the disk, or is given one. For those git on a Mac composes names, an accented
+    /// letter into one character, so that both sides match. Every other name here comes from git itself, and composed it
+    /// would be another file or branch, or none.
+    private static func takesNamesFromDisk(_ arguments: [String], in repositoryURL: URL) -> Bool {
+        let words = arguments.prefix { $0 != "--" }
+        if ["status", "check-ignore"].contains(words.first) { return true }
+        // Branches are files too. APFS keeps their names as git wrote them; HFS+ and others hand them back decomposed.
+        guard words.first == "for-each-ref" || words.contains(where: ["--branches", "--remotes", "--tags", "--decorate=full"].contains) else { return false }
+        var disk = statfs()
+        guard statfs(repositoryURL.path, &disk) == 0 else { return true }
+        return withUnsafeBytes(of: disk.f_fstypename) { !$0.starts(with: "apfs\0".utf8) }
+    }
+
     private static func terminateAndWait(_ pid: pid_t) {
         terminate(pid)
         var status = Int32()
@@ -284,8 +297,8 @@ struct GitRunner {
         return result.standardOutput
     }
 
-    func optionalOutput(in repositoryURL: URL, _ arguments: [String], config: GitConfig = [], expectedStatus: Int32 = 1) throws -> String? {
-        let result = try run(in: repositoryURL, arguments, config: config)
+    func optionalOutput(in repositoryURL: URL, _ arguments: [String], expectedStatus: Int32 = 1) throws -> String? {
+        let result = try run(in: repositoryURL, arguments)
         if result.status == expectedStatus { return nil }
         return try output(from: result, in: repositoryURL, arguments)
     }
