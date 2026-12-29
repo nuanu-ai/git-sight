@@ -63,6 +63,8 @@ public struct RepositoryInspector {
 
     /// A diff longer than this is cut; nobody reads past it in a side pane.
     public static let diffLineLimit = 5000
+    /// Nor past this many bytes, a thousand to a line: a minified file or a database dump has few lines, each huge.
+    private static let diffByteLimit = 5_000_000
     /// Diffs show the file as stored: no external diff tools or text converters from the repository's config.
     /// They run on plumbing, which ignores diff.submodule and so never diffs inside a submodule under its config.
     private static let diffOptions = ["--no-color", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty"]
@@ -77,11 +79,12 @@ public struct RepositoryInspector {
         // Before the first commit there is no HEAD to diff against, so every file is new.
         let hasHead = try git.optionalOutput(in: worktreeURL, ["rev-parse", "--verify", "--quiet", "HEAD"]) != nil
         let isNew = file.status == "?" || !hasHead
-        return try withImages(
-            uncommittedLines(of: file, isNew: isNew, in: worktreeURL), of: file.path,
-            before: isNew ? nil : image(of: file.path, in: "HEAD", repositoryURL: worktreeURL),
+        return try fileDiff(
+            of: file.path,
+            before: isNew ? nil : content(of: file.path, in: "HEAD", repositoryURL: worktreeURL),
             // A file deleted from git may still be in the folder, listed once more as untracked.
-            after: file.status == "D" ? nil : WorktreeFile.content(of: file.path, in: worktreeURL, limit: ImageVersion.byteLimit).map(ImageVersion.init)
+            after: file.status == "D" ? nil : WorktreeFile.content(of: file.path, in: worktreeURL, limit: ImageVersion.byteLimit),
+            lines: uncommittedLines(of: file, isNew: isNew, in: worktreeURL)
         )
     }
 
@@ -94,14 +97,21 @@ public struct RepositoryInspector {
                 ])
             }
             let arguments = ["diff"] + Self.diffOptions + ["--no-index", "--", "/dev/null", file.path]
-            let result = try git.run(in: worktreeURL, arguments, config: filtersOff(in: worktreeURL))
+            let result = try git.run(in: worktreeURL, arguments, config: filtersOff(in: worktreeURL), outputLimit: Self.diffByteLimit)
             // --no-index exits with 1 when the files differ, which they always do here;
             // with nothing printed it failed, as on a nested repository.
-            if result.status == 1, !result.standardOutput.isEmpty { return Self.fileDiff(String(decoding: result.standardOutput, as: UTF8.self)) }
-            return Self.fileDiff(try git.output(from: result, in: worktreeURL, arguments))
+            if result.status == 1, !result.standardOutput.isEmpty { return Self.fileDiff(result) }
+            _ = try git.output(from: result, in: worktreeURL, arguments)
+            return Self.fileDiff(result)
         }
         // Plumbing: porcelain git diff rewrites the index to note a touched file, --no-optional-locks or not.
-        return Self.fileDiff(try git.output(in: worktreeURL, ["diff-index", "-p"] + Self.diffOptions + ["HEAD", "--", Self.literal(file.path)], config: filtersOff(in: worktreeURL)))
+        return try diffLines(in: worktreeURL, ["diff-index", "-p"] + Self.diffOptions + ["HEAD", "--", Self.literal(file.path)], config: filtersOff(in: worktreeURL))
+    }
+
+    private func diffLines(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> FileDiff {
+        let result = try git.run(in: repositoryURL, arguments, config: config, outputLimit: Self.diffByteLimit)
+        _ = try git.output(from: result, in: repositoryURL, arguments)
+        return Self.fileDiff(result)
     }
 
     /// How one file in a stash differs from the commit it was stashed on.
@@ -114,40 +124,48 @@ public struct RepositoryInspector {
 
     /// One path of a commit, as diff-tree lists its files: a root commit all new, a merge against its first parent.
     private func shownDiff(of path: String, in revision: String, parent: String?, repositoryURL: URL) throws -> FileDiff {
-        let diff = Self.fileDiff(try git.output(in: repositoryURL, [
-            "diff-tree", "-p", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames"
-        ] + Self.diffOptions + [revision, "--", Self.literal(path)]))
-        return try withImages(
-            diff, of: path,
-            before: parent.flatMap { try image(of: path, in: $0, repositoryURL: repositoryURL) },
-            after: image(of: path, in: revision, repositoryURL: repositoryURL)
+        try fileDiff(
+            of: path,
+            before: parent.flatMap { try content(of: path, in: $0, repositoryURL: repositoryURL) },
+            after: content(of: path, in: revision, repositoryURL: repositoryURL),
+            lines: diffLines(in: repositoryURL, [
+                "diff-tree", "-p", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames"
+            ] + Self.diffOptions + [revision, "--", Self.literal(path)])
         )
     }
 
-    /// The diff with the pictures on both sides of it, read only for a changed file named like a picture.
-    private func withImages(
-        _ diff: FileDiff, of path: String, before: @autoclosure () throws -> ImageVersion?, after: @autoclosure () throws -> ImageVersion?
-    ) rethrows -> FileDiff {
-        guard ImageVersion.extensions.contains((path as NSString).pathExtension.lowercased()), diff.isBinary || !diff.lines.isEmpty else { return diff }
-        let images = ImageDiff(before: try before(), after: try after())
-        // With no picture on either side the diff says all there is.
-        guard [images.before, images.after].contains(where: { $0 != nil && $0 != .notAPicture }) else { return diff }
-        var diff = diff
-        diff.images = images
+    /// How a file changed: the pictures on both sides of it, else its lines. Only a file named like a picture is read
+    /// for one, and first: comparing the lines of a huge file takes git seconds, and a picture has none.
+    private func fileDiff(
+        of path: String, before: @autoclosure () throws -> FileContent?, after: @autoclosure () throws -> FileContent?, lines: @autoclosure () throws -> FileDiff
+    ) throws -> FileDiff {
+        guard ImageVersion.extensions.contains((path as NSString).pathExtension.lowercased()) else { return try lines() }
+        let contents = (before: try before(), after: try after())
+        // The same bytes on both sides are a change of permissions alone.
+        if case .data(let old) = contents.before, case .data(let new) = contents.after, old == new { return try lines() }
+        let images = try ImageDiff(before: contents.before.map(ImageVersion.init), after: contents.after.map(ImageVersion.init))
+        if images.isShown {
+            var diff = FileDiff(lines: [], isBinary: true)
+            diff.images = images
+            return diff
+        }
+        var diff = try lines()
+        // A pointer is text, and its lines are shown under a note of what it is.
+        if [images.before, images.after].contains(.lfsPointer) { diff.images = images }
         return diff
     }
 
-    /// The picture a commit holds at `path`; nil where it holds nothing. cat-file prints a blob as stored:
+    /// What a commit holds at `path`; nil where it holds nothing. cat-file prints a blob as stored:
     /// no filter, text converter or Git LFS runs.
-    private func image(of path: String, in revision: String, repositoryURL: URL) throws -> ImageVersion? {
+    private func content(of path: String, in revision: String, repositoryURL: URL) throws -> FileContent? {
         // "<mode> <type> <hash> <size>\t<path>", with "-" for the size of anything but a file.
         let entry = try git.output(in: repositoryURL, ["ls-tree", "--long", "-z", revision, "--", Self.literal(path)])
         guard !entry.isEmpty else { return nil }
         let fields = entry.prefix { $0 != "\t" }.split(separator: " ")
         // A submodule has no size; a symbolic link's blob is a path, which reads as no picture.
-        guard fields.count == 4, let size = Int(fields[3]) else { return .notAPicture }
+        guard fields.count == 4, let size = Int(fields[3]) else { return .notAFile }
         guard size <= ImageVersion.byteLimit else { return .tooManyBytes(size) }
-        return ImageVersion(try git.data(in: repositoryURL, ["cat-file", "blob", String(fields[2])]))
+        return .data(try git.data(in: repositoryURL, ["cat-file", "blob", String(fields[2])]))
     }
 
     /// A path as a name, never a glob: "a*.txt" means only that file.
@@ -156,9 +174,9 @@ public struct RepositoryInspector {
     }
 
     /// Reads a unified diff of one file into numbered lines. Headers before the first hunk are skipped.
-    static func fileDiff(_ output: String) -> FileDiff {
+    private static func fileDiff(_ result: GitResult) -> FileDiff {
         // Split on "\n" itself: Swift reads "\r\n" as one Character, which a Character split never breaks.
-        var rawLines = output.components(separatedBy: "\n")
+        var rawLines = String(decoding: result.standardOutput, as: UTF8.self).components(separatedBy: "\n")
         if rawLines.last == "" { rawLines.removeLast() }
         var lines: [DiffLine] = []
         var isBinary = false
@@ -202,7 +220,7 @@ public struct RepositoryInspector {
                 new += 1
             }
         }
-        return FileDiff(lines: lines, isBinary: isBinary)
+        return FileDiff(lines: lines, isBinary: isBinary, isTruncated: result.isCut)
     }
 
     /// Files a stash holds, including the untracked ones it saved.

@@ -15,6 +15,7 @@ public enum WorktreeFile {
     /// What the file holds, or its size when that is over `limit`; nil where there is no file. The file is opened
     /// once and measured and read by that handle, so one put in its place meanwhile is not read instead.
     static func content(of path: String, in worktreeURL: URL, limit: Int) throws -> FileContent? {
+        try Task.checkCancellation()
         guard let (folder, name) = openFolder(of: path, in: worktreeURL) else { return nil }
         defer { close(folder) }
         // Without O_NONBLOCK a named pipe would be waited for.

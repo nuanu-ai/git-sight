@@ -5,12 +5,15 @@ struct GitResult {
     let status: Int32
     let standardOutput: Data
     let standardError: String
+    /// git had more to print than the caller's limit and was stopped there.
+    var isCut = false
 }
 
 struct GitRunner {
     /// `config` goes through GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, which take any key as is,
-    /// where `-c key=value` would split a key that contains "=".
-    func run(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> GitResult {
+    /// where `-c key=value` would split a key that contains "=". Past `outputLimit` bytes git is stopped, and what
+    /// it printed up to there is its answer.
+    func run(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = [], outputLimit: Int = .max) throws -> GitResult {
         let executable = Self.executable
         // A signed commit would make git log run gpg.program, which the repository's config may point anywhere.
         // Output is read as UTF-8, so git prints messages in it whatever i18n.logOutputEncoding the repository sets.
@@ -130,6 +133,7 @@ struct GitRunner {
         var status = Int32()
         var didCancel = false
         var didTimeOut = false
+        var isCut = false
         let deadline = DispatchTime.now().uptimeNanoseconds + 60 * 1_000_000_000
         var events = Array(repeating: Self.event(0, 0, 0), count: 3)
         // The timeout only paces the cancellation and deadline checks.
@@ -163,6 +167,11 @@ struct GitRunner {
                 Self.terminate(pid)
                 break
             }
+            if output.count > outputLimit {
+                isCut = true
+                Self.terminate(pid)
+                break
+            }
             let waitResult = waitpid(pid, &status, WNOHANG)
             if waitResult == pid { break }
             if waitResult == -1 {
@@ -172,7 +181,7 @@ struct GitRunner {
                 throw launchError(code)
             }
         }
-        if didCancel || didTimeOut { Self.waitForExit(pid, &status) }
+        if didCancel || didTimeOut || isCut { Self.waitForExit(pid, &status) }
         try Self.readAvailable(outputPipe.read, into: &output)
         try Self.readAvailable(errorPipe.read, into: &errorOutput)
         if didCancel { throw CancellationError() }
@@ -183,6 +192,7 @@ struct GitRunner {
                 userInfo: [NSLocalizedDescriptionKey: "git \(arguments.joined(separator: " ")) in \(repositoryURL.path): stopped after 60 seconds"]
             )
         }
+        if output.count > outputLimit { return GitResult(status: 0, standardOutput: output.prefix(outputLimit), standardError: "", isCut: true) }
         return GitResult(
             status: (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f),
             standardOutput: output,

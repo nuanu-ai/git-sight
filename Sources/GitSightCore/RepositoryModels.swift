@@ -243,7 +243,7 @@ public struct DiffLine: Equatable {
 public struct FileDiff: Equatable {
     public let lines: [DiffLine]
     public let isBinary: Bool
-    /// Cut at `RepositoryInspector.diffLineLimit` lines.
+    /// The file has more lines than these, or a line longer than was read.
     public let isTruncated: Bool
     /// The picture before and after, when the file is one git-sight can say something about.
     public internal(set) var images: ImageDiff?

@@ -6,6 +6,16 @@ import ImageIO
 public struct ImageDiff: Equatable {
     public let before: ImageVersion?
     public let after: ImageVersion?
+
+    /// Whether a side has a picture, or one too large to show. Pointers alone read better as the text they are.
+    public var isShown: Bool {
+        [before, after].contains { side in
+            switch side {
+            case .picture, .tooManyBytes, .tooManyPixels: return true
+            case .lfsPointer, .notAPicture, nil: return false
+            }
+        }
+    }
 }
 
 /// One version of a file named like a picture.
@@ -31,35 +41,47 @@ public enum ImageVersion: Equatable {
 }
 
 extension ImageVersion {
-    init(_ content: FileContent) {
+    init(_ content: FileContent) throws {
         switch content {
-        case .data(let data): self.init(data)
+        case .data(let data): try self.init(data)
         case .tooManyBytes(let bytes): self = .tooManyBytes(bytes)
         case .notAFile: self = .notAPicture
         }
     }
 
-    init(_ data: Data) {
+    /// A decode cannot be stopped once begun, and a large picture takes a second and hundreds of megabytes. One runs
+    /// at a time, so quick clicks through a folder of them leave no pile of decodes nobody waits for.
+    private static let decoding = DispatchSemaphore(value: 1)
+
+    init(_ data: Data) throws {
         guard !data.starts(with: Data("version https://git-lfs.github.com/spec/".utf8)) else {
             self = .lfsPointer
             return
         }
+        while Self.decoding.wait(timeout: .now() + 0.05) == .timedOut { try Task.checkCancellation() }
+        defer { Self.decoding.signal() }
+        try Task.checkCancellation()
         self = .notAPicture
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return }
+        // A HEIC may hold several pictures and names the one it is shown by.
+        let primary = CGImageSourceGetPrimaryImageIndex(source)
+        guard let properties = CGImageSourceCopyPropertiesAtIndex(source, primary, nil) as? [CFString: Any],
               var width = properties[kCGImagePropertyPixelWidth] as? Int, var height = properties[kCGImagePropertyPixelHeight] as? Int else { return }
         // Orientations 5 to 8 lie on their side.
-        if properties[kCGImagePropertyOrientation] as? Int ?? 1 > 4 { swap(&width, &height) }
+        let orientation = properties[kCGImagePropertyOrientation] as? Int ?? 1
+        if orientation > 4 { swap(&width, &height) }
         guard width <= Self.pixelLimit / max(height, 1) else {
             self = .tooManyPixels(width: width, height: height)
             return
         }
-        guard Self.isWhole(data, source), let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: Self.shownSide
-        ] as CFDictionary) else { return }
+        // Asked to turn or shrink a HEIC's picture, ImageIO also makes it no larger than the first one in the file,
+        // so it is asked only where there is something to do.
+        // shortcut: a photo on its side or a very large one still comes out small after a smaller picture in the
+        // same file; draw it here if that ever turns up.
+        var options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceShouldCacheImmediately: true]
+        if orientation != 1 { options[kCGImageSourceCreateThumbnailWithTransform] = true }
+        if max(width, height) > Self.shownSide { options[kCGImageSourceThumbnailMaxPixelSize] = Self.shownSide }
+        guard Self.isWhole(data, source), let image = CGImageSourceCreateThumbnailAtIndex(source, primary, options as CFDictionary) else { return }
         self = .picture(image, width: width, height: height, bytes: data.count)
     }
 

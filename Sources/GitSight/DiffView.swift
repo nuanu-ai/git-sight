@@ -99,18 +99,6 @@ struct DiffPane: View {
     }
 }
 
-private extension ImageDiff {
-    /// Whether a side has a picture, or one too large to show. Pointers alone read better as the text they are.
-    var isShown: Bool {
-        [before, after].contains { side in
-            switch side {
-            case .picture, .tooManyBytes, .tooManyPixels: return true
-            case .lfsPointer, .notAPicture, nil: return false
-            }
-        }
-    }
-}
-
 /// The picture before and after, side by side as VS Code shows them; one picture for a file added or deleted.
 private struct PictureDiff: View {
     let images: ImageDiff
@@ -220,7 +208,7 @@ private struct DiffLines: View {
                         .background(background(line.kind))
                 }
                 if diff.isTruncated {
-                    Text("Showing the first \(RepositoryInspector.diffLineLimit) lines")
+                    Text("Showing the first \(diff.lines.count) lines")
                         .foregroundStyle(.secondary)
                         .padding(12)
                 }

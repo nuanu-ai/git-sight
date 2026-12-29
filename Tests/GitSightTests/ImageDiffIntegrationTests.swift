@@ -305,10 +305,11 @@ enum ImageDiffIntegrationTests {
         let data = NSMutableData()
         let destination = CGImageDestinationCreateWithData(data, type as CFString, other == nil ? 1 : 2, nil)!
         if let other {
-            CGImageDestinationSetProperties(destination, [kCGImagePropertyPrimaryImage: 1] as CFDictionary)
             CGImageDestinationAddImage(destination, image(other.width, other.height), nil)
         }
-        CGImageDestinationAddImage(destination, image(width, height), [kCGImagePropertyOrientation: orientation] as CFDictionary)
+        var properties: [CFString: Any] = [kCGImagePropertyOrientation: orientation]
+        if other != nil { properties[kCGImagePropertyPrimaryImage] = 1 }
+        CGImageDestinationAddImage(destination, image(width, height), properties as CFDictionary)
         CGImageDestinationFinalize(destination)
         return data as Data
     }
