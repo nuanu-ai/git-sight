@@ -224,6 +224,24 @@ enum NameIntegrationTests {
         }
     }
 
+    /// A file that came from Linux keeps the name git has for it, and an edit of it is found under that name.
+    static func testAnEditedFileIsComparedUnderTheNameGitHasForIt() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
+            try runGit(in: repositoryURL, ["config", "core.precomposeunicode", "true"])
+            let file = "\(decomposed).txt"
+            let start = try commit([(file, Data("one\n".utf8))], on: [], "Start", in: repositoryURL, rootURL)
+            try runGit(in: repositoryURL, ["update-ref", "refs/heads/main", start])
+            try runGit(in: repositoryURL, ["reset", "--hard"])
+            try "two\n".write(to: repositoryURL.appendingPathComponent(file), atomically: false, encoding: .utf8)
+
+            let inspector = RepositoryInspector()
+            let edited = try inspector.uncommittedFiles(in: repositoryURL).first { $0.status == "M" }
+            try expectEqual(edited.map { spelled($0.path) }, "e<301>.txt", "the edit is listed")
+            let diff = try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "M", path: file), in: repositoryURL)
+            try expectEqual(diff.lines.dropFirst().map(\.text), ["one", "two"], "and its lines are compared")
+        }
+    }
+
     // MARK: - Fixtures
 
     /// A commit of `files`, given in git's order. Its tree is written as it is: a Mac's disk cannot hold two names that
