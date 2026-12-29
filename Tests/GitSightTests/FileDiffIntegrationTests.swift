@@ -62,7 +62,7 @@ enum FileDiffIntegrationTests {
 
         try (1...6000).map { "line \($0)" }.joined(separator: "\n").write(to: repositoryURL.appendingPathComponent("huge.txt"), atomically: true, encoding: .utf8)
         let huge = try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "?", path: "huge.txt"), in: repositoryURL)
-        try expectEqual(huge.lines.count, RepositoryInspector.diffLineLimit, "a huge diff is cut at the limit")
+        try expectEqual(huge.lines.count, 5000, "a huge diff is cut at the limit")
         try expectEqual(huge.isTruncated, true, "a cut diff says so")
     }
 
@@ -88,6 +88,77 @@ enum FileDiffIntegrationTests {
             try check(try inspector.diff(of: "dump.sql", in: inspector.history(of: ["HEAD"], in: repositoryURL)[0], repositoryURL: repositoryURL), "a commit's diff")
             try write("b")
             try check(try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "M", path: "dump.sql"), in: repositoryURL), "an edited file's diff")
+        }
+    }
+
+    /// A diff cut for its size ends with a whole line; what was read of the next one is not shown as if it were all.
+    static func testACutDiffShowsWholeLinesOnly() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            let inspector = RepositoryInspector()
+            // Two bytes a letter, with one byte before them or none, so a cut falls inside a letter one way or the other.
+            let long = String(repeating: "\u{E9}", count: 3_000_000)
+            func check(_ diff: FileDiff, _ lines: [String], _ what: String) throws {
+                try expectEqual(diff.lines.map { $0.text.prefix(80) }, lines.map { $0.prefix(80) }, "\(what) ends with its last whole line")
+                try expectEqual(diff.isTruncated, true, "\(what) says there is more")
+            }
+            for (name, text) in [("even.txt", long), ("odd.txt", "a" + long)] {
+                func write(_ text: String) throws { try text.write(to: repositoryURL.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+                let untracked = CommitFileSnapshot(status: "?", path: name)
+                try write("short\n\(text)\n")
+                try check(try inspector.uncommittedDiff(of: untracked, in: repositoryURL), ["@@ -0,0 +1 @@", "short"], "a new file's diff")
+                try write(text)
+                try check(try inspector.uncommittedDiff(of: untracked, in: repositoryURL), [], "a new file of one line")
+                try runGit(in: repositoryURL, ["add", name])
+                try runGit(in: repositoryURL, ["commit", "-m", "Long"])
+                try check(try inspector.diff(of: name, in: inspector.history(of: ["HEAD"], in: repositoryURL)[0], repositoryURL: repositoryURL), [], "a commit of one line")
+                try write("short\n\(text)")
+                try runGit(in: repositoryURL, ["commit", "-am", "Short first"])
+                try write("other\n\(text)!\n")
+                try check(try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "M", path: name), in: repositoryURL), ["@@ -1,2 +1,2 @@", "short"], "an edited file's diff")
+            }
+        }
+    }
+
+    /// An untracked file is read by the app itself, so its name means nothing to git, and its diff is the one git prints.
+    static func testAnUntrackedFileIsAllNew() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
+            let inspector = RepositoryInspector()
+            func diff(_ path: String) throws -> FileDiff {
+                try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "?", path: path), in: repositoryURL)
+            }
+            func added(_ header: String, _ lines: [String]) -> FileDiff {
+                FileDiff(lines: [DiffLine(kind: .hunk, oldLine: nil, newLine: nil, text: header)] + lines.enumerated().map {
+                    DiffLine(kind: .added, oldLine: nil, newLine: $0.offset + 1, text: $0.element)
+                })
+            }
+            let block = Data(repeating: UInt8(ascii: "a"), count: 7999)
+            for (name, content, expected) in [
+                ("two.txt", Data("one\ntwo\n".utf8), added("@@ -0,0 +1,2 @@", ["one", "two"])),
+                ("one.txt", Data("one\n".utf8), added("@@ -0,0 +1 @@", ["one"])),
+                ("last.txt", Data("one\n\ntwo".utf8), added("@@ -0,0 +1,3 @@", ["one", "", "two"])),
+                ("windows.txt", Data("one\r\ntwo\r\n".utf8), added("@@ -0,0 +1,2 @@", ["one", "two"])),
+                ("empty.txt", Data(), FileDiff(lines: [])),
+                ("binary", block + [0], FileDiff(lines: [], isBinary: true)),
+                ("text", block + Data("b\0".utf8), added("@@ -0,0 +1 @@", [String(decoding: block, as: UTF8.self) + "b\0"])),
+                ("-", Data("a dash\n".utf8), added("@@ -0,0 +1 @@", ["a dash"]))
+            ] {
+                try content.write(to: repositoryURL.appendingPathComponent(name))
+                try expectEqual(try diff(name), expected, "the diff of \(name)")
+            }
+            try FileManager.default.createSymbolicLink(atPath: repositoryURL.appendingPathComponent("link").path, withDestinationPath: "over/there")
+            try expectEqual(try diff("link"), added("@@ -0,0 +1 @@", ["over/there"]), "a link is the path it holds, as git stores it")
+
+            // Neither has lines: a repository inside this one, which git compared with the file "null" in it, and a pipe.
+            let nestedURL = repositoryURL.appendingPathComponent("nested")
+            try FileManager.default.createDirectory(at: nestedURL, withIntermediateDirectories: true)
+            try runGit(in: nestedURL, ["init"])
+            try "inside\n".write(to: nestedURL.appendingPathComponent("null"), atomically: true, encoding: .utf8)
+            try expectEqual(mkfifo(repositoryURL.appendingPathComponent("pipe").path, 0o600), 0, "the fixture has a pipe")
+            for name in ["nested/", "pipe"] {
+                let start = Date()
+                try expectEqual((try? diff(name))?.lines, nil, "\(name) has no diff")
+                try expectEqual(Date().timeIntervalSince(start) < 10, true, "and nothing waits for \(name)")
+            }
         }
     }
 

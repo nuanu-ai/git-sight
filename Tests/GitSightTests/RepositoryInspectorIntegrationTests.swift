@@ -201,7 +201,9 @@ enum RepositoryInspectorIntegrationTests {
             ("a base named like a format runs nothing", GitSafetyIntegrationTests.testABaseNamedLikeAFormatRunsNothing),
             ("filters that look alike are each switched off", GitSafetyIntegrationTests.testFiltersThatLookAlikeAreEachSwitchedOff),
             ("an upstream is a reference, not an expression", GitSafetyIntegrationTests.testAnUpstreamIsAReferenceNotAnExpression),
-            ("a file named like a revision hides nothing", GitSafetyIntegrationTests.testAFileNamedLikeARevisionHidesNothing)
+            ("a file named like a revision hides nothing", GitSafetyIntegrationTests.testAFileNamedLikeARevisionHidesNothing),
+            ("an untracked file is all new", FileDiffIntegrationTests.testAnUntrackedFileIsAllNew),
+            ("a cut diff shows whole lines only", FileDiffIntegrationTests.testACutDiffShowsWholeLinesOnly)
         ] {
             await run(name: name, test, failures: &failures)
         }

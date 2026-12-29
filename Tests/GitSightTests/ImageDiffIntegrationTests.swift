@@ -170,6 +170,16 @@ enum ImageDiffIntegrationTests {
             }
             bomb.append(Data(count: 100))
             try expectEqual(describe(try uncommitted(bomb)), "\(heavy.count) bytes -> 20000x20000 pixels", "too many pixels are only counted")
+            // A whole BMP of one bit a pixel: 100 million pixels are drawn, and one column more is not.
+            for (width, shown) in [(10_000, "10000x10000"), (10_001, "10001x10000 pixels")] {
+                var bitmap = Data("BM".utf8)
+                let bytes = (width + 31) / 32 * 4 * 10_000
+                for field in [62 + bytes, 0, 62, 40, width, 10_000, 1 | 1 << 16, 0, bytes, 0, 0, 2, 0, 0, 0xFF_FFFF] {
+                    withUnsafeBytes(of: UInt32(field).littleEndian) { bitmap.append(contentsOf: $0) }
+                }
+                bitmap.append(Data(count: bytes))
+                try expectEqual(describe(try uncommitted(bitmap)), "\(heavy.count) bytes -> \(shown)", "a picture \(width) pixels wide")
+            }
 
             guard case .picture(let image, let width, let height, let bytes)? = try uncommitted(picture(4000, 10)).images?.after else {
                 throw TestFailure(description: "a wide picture is shown")
