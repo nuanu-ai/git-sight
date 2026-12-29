@@ -90,7 +90,7 @@ public struct RepositoryInspector {
             // A file deleted from git may still be in the folder, listed once more as untracked.
             after: file.status == "D" ? nil : WorktreeFile.content(of: file.path, in: worktreeURL, limit: ImageVersion.byteLimit),
             // Plumbing: porcelain git diff rewrites the index to note a touched file, --no-optional-locks or not.
-            lines: diffLines(in: worktreeURL, ["diff-index", "-p"] + Self.diffOptions + ["HEAD", "--", Self.literal(file.path)], config: filtersOff(in: worktreeURL))
+            lines: diffLines(in: worktreeURL, ["diff-index", "-p"] + Self.diffOptions + ["HEAD", "--", Self.literal(file.path)], config: Self.namesAsGiven + filtersOff(in: worktreeURL))
         )
     }
 
@@ -153,9 +153,9 @@ public struct RepositoryInspector {
         return .data(try git.data(in: repositoryURL, ["cat-file", "blob", String(fields[2])]))
     }
 
-    /// For calls that find a path in a commit. git on a Mac otherwise rewrites the names given to it, an accented letter
-    /// into one character, and answers for another file or for none. Calls that read a worktree keep that: it is how git
-    /// matches names there with the disk's.
+    /// For calls that find a path in a commit or in the index. git on a Mac otherwise rewrites the names given to it,
+    /// an accented letter into one character, and answers for another file or for none. Calls that read a worktree keep
+    /// that: it is how git matches names there with the disk's.
     private static let namesAsGiven: GitConfig = [(key: Data("core.precomposeunicode".utf8), value: "false")]
 
     /// A path as a name, never a glob: "a*.txt" means only that file.
@@ -589,7 +589,7 @@ public struct RepositoryInspector {
                 if fields.count == 2 { headDates[String(fields[0])] = Self.date(from: String(fields[1])) }
             }
         }
-        let readPath = repositoryURL.resolvingSymlinksInPath().path
+        let readPath = GitName(repositoryURL.resolvingSymlinksInPath().path)
         return try present.map { index, entry in
             var detachedCommits = 0
             if entry.branch == nil, let head = entry.head, head.contains(where: { $0 != "0" }) {
@@ -598,7 +598,7 @@ public struct RepositoryInspector {
                 ]))
             }
             // Each worktree may have config of its own; only that of the folder the repository was read from is known.
-            let isRead = entry.path.resolvingSymlinksInPath().path == readPath
+            let isRead = GitName(entry.path.resolvingSymlinksInPath().path) == readPath
             let dirty = try dirtyFiles(in: entry.path, filtersOff: isRead ? filtersOff : self.filtersOff(in: entry.path))
             return WorktreeSnapshot(
                 path: entry.path,
