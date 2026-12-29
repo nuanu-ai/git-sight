@@ -78,30 +78,20 @@ public struct RepositoryInspector {
     public func uncommittedDiff(of file: CommitFileSnapshot, in worktreeURL: URL) throws -> FileDiff {
         // Before the first commit there is no HEAD to diff against, so every file is new.
         let hasHead = try git.optionalOutput(in: worktreeURL, ["rev-parse", "--verify", "--quiet", "HEAD"]) != nil
-        let isNew = file.status == "?" || !hasHead
+        guard file.status != "?", hasHead else {
+            // Read once: a pointer to a picture is shown as one and as its lines, and both are of the same file.
+            let isPicture = ImageVersion.isNamedLikeOne(file.path)
+            let content = try WorktreeFile.content(of: file.path, in: worktreeURL, limit: isPicture ? ImageVersion.byteLimit : Self.diffByteLimit, orStart: !isPicture)
+            return try fileDiff(of: file.path, before: nil, after: content, lines: Self.newFileDiff(content))
+        }
         return try fileDiff(
             of: file.path,
-            before: isNew ? nil : content(of: file.path, in: "HEAD", repositoryURL: worktreeURL),
+            before: content(of: file.path, in: "HEAD", repositoryURL: worktreeURL),
             // A file deleted from git may still be in the folder, listed once more as untracked.
             after: file.status == "D" ? nil : WorktreeFile.content(of: file.path, in: worktreeURL, limit: ImageVersion.byteLimit),
-            lines: uncommittedLines(of: file, isNew: isNew, in: worktreeURL)
+            // Plumbing: porcelain git diff rewrites the index to note a touched file, --no-optional-locks or not.
+            lines: diffLines(in: worktreeURL, ["diff-index", "-p"] + Self.diffOptions + ["HEAD", "--", Self.literal(file.path)], config: filtersOff(in: worktreeURL))
         )
-    }
-
-    private func uncommittedLines(of file: CommitFileSnapshot, isNew: Bool, in worktreeURL: URL) throws -> FileDiff {
-        guard !isNew else {
-            let content = try WorktreeFile.content(of: file.path, in: worktreeURL, limit: Self.diffByteLimit, orStart: true)
-            switch content {
-            case .data(let data), .link(let data): return Self.newFileDiff(data, isCut: false)
-            case .start(let data): return Self.newFileDiff(data, isCut: true)
-            case .tooManyBytes, .notAFile, nil:
-                throw NSError(domain: "GitSight.RepositoryInspector", code: Int(ENOENT), userInfo: [
-                    NSLocalizedDescriptionKey: content == nil ? "The file is no longer in this worktree." : "This is a folder or a special file, so it has no lines to show."
-                ])
-            }
-        }
-        // Plumbing: porcelain git diff rewrites the index to note a touched file, --no-optional-locks or not.
-        return try diffLines(in: worktreeURL, ["diff-index", "-p"] + Self.diffOptions + ["HEAD", "--", Self.literal(file.path)], config: filtersOff(in: worktreeURL))
     }
 
     private func diffLines(in repositoryURL: URL, _ arguments: [String], config: GitConfig = []) throws -> FileDiff {
@@ -134,7 +124,7 @@ public struct RepositoryInspector {
     private func fileDiff(
         of path: String, before: @autoclosure () throws -> FileContent?, after: @autoclosure () throws -> FileContent?, lines: @autoclosure () throws -> FileDiff
     ) throws -> FileDiff {
-        guard ImageVersion.extensions.contains((path as NSString).pathExtension.lowercased()) else { return try lines() }
+        guard ImageVersion.isNamedLikeOne(path) else { return try lines() }
         let contents = (before: try before(), after: try after())
         // The same bytes on both sides are a change of permissions alone.
         if case .data(let old) = contents.before, case .data(let new) = contents.after, old == new { return try lines() }
@@ -169,7 +159,7 @@ public struct RepositoryInspector {
     }
 
     /// Reads a unified diff of one file into numbered lines. Headers before the first hunk are skipped.
-    /// Of a diff that was cut, the last line is only a part of one and is left out, and so is a hunk with no other line.
+    /// Of a diff that was cut, the last line is only a part of one and is left out. A hunk with no room for a line of it is too.
     private static func fileDiff(_ output: Data, isCut: Bool) -> FileDiff {
         // Split on "\n" itself: Swift reads "\r\n" as one Character, which a Character split never breaks.
         var rawLines = String(decoding: output, as: UTF8.self).components(separatedBy: "\n")
@@ -179,8 +169,12 @@ public struct RepositoryInspector {
         var inHunk = false
         var old = 0
         var new = 0
+        var isTruncated = isCut
         for raw in rawLines {
-            if lines.count >= diffLineLimit { return FileDiff(lines: lines, isTruncated: true) }
+            if lines.count >= diffLineLimit {
+                isTruncated = true
+                break
+            }
             if raw.hasPrefix("@@ ") {
                 // "@@ -12,3 +12,4 @@ heading": where each side's run starts.
                 let ranges = raw.split(separator: " ")
@@ -216,23 +210,41 @@ public struct RepositoryInspector {
                 new += 1
             }
         }
-        if isCut, lines.last?.kind == .hunk { lines.removeLast() }
-        return FileDiff(lines: lines, isBinary: isBinary, isTruncated: isCut)
+        if isTruncated, lines.last?.kind == .hunk { lines.removeLast() }
+        return FileDiff(lines: lines, isBinary: isBinary, isTruncated: isTruncated)
     }
 
     /// The diff of a file git does not have yet, as git prints it: every line added. git is not asked, since it would
     /// open the path again, and take some names for something else: "-" for its input, "/dev/null" beside a folder for a file in it.
-    private static func newFileDiff(_ data: Data, isCut: Bool) -> FileDiff {
+    private static func newFileDiff(_ content: FileContent?) throws -> FileDiff {
+        switch content {
+        case .data(let data), .start(let data), .link(let data): return newFileDiff(data)
+        case .tooManyBytes, .notAFile, nil:
+            throw NSError(domain: "GitSight.RepositoryInspector", code: Int(ENOENT), userInfo: [
+                NSLocalizedDescriptionKey: content == nil ? "The file is no longer in this worktree." : "This is a folder or a special file, so it has no lines to show."
+            ])
+        }
+    }
+
+    private static func newFileDiff(_ data: Data) -> FileDiff {
         // git takes a file for binary by a NUL in its first 8000 bytes.
         if data.prefix(8000).contains(0) { return FileDiff(lines: [], isBinary: true) }
-        var lines = data.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-        if isCut || lines.last?.isEmpty == true { lines.removeLast() }
-        guard !lines.isEmpty else { return FileDiff(lines: [], isTruncated: isCut) }
-        var output = Data("@@ -0,0 +1\(lines.count == 1 ? "" : ",\(lines.count)") @@\n".utf8)
-        // A line past the limit is enough for the reader to see that there is more.
-        for line in lines.prefix(diffLineLimit) { output += Data("+".utf8) + line + Data("\n".utf8) }
-        let diff = fileDiff(output, isCut: false)
-        return FileDiff(lines: diff.lines, isTruncated: diff.isTruncated || isCut)
+        func header(_ count: Int) -> Data { Data("@@ -0,0 +1\(count == 1 ? "" : ",\(count)") @@\n".utf8) }
+        var added = Data()
+        var count = 0
+        var rest = data
+        // No further than the pane shows: a file of millions of empty lines is as small as any other. The header is a line too.
+        while !rest.isEmpty, count < diffLineLimit - 1 {
+            let end = rest.firstIndex(of: UInt8(ascii: "\n"))
+            let line = rest[..<(end ?? rest.endIndex)]
+            // The start of a longer file is as long as the limit, so the part of a line it ends with never fits.
+            guard header(count + 1).count + added.count + line.count + 2 <= diffByteLimit else { break }
+            added += Data("+".utf8) + line + Data("\n".utf8)
+            count += 1
+            rest = rest[(end.map { $0 + 1 } ?? rest.endIndex)...]
+        }
+        let lines = count == 0 ? [] : fileDiff(header(count) + added, isCut: false).lines
+        return FileDiff(lines: lines, isTruncated: !rest.isEmpty)
     }
 
     /// Files a stash holds, including the untracked ones it saved.
@@ -1086,12 +1098,12 @@ public struct RepositoryInspector {
             page.percentEncodedPath = Self.removingGitSuffix(components.percentEncodedPath)
             return page.url
         }
-        // "[user@]host:path". With a slash before the colon it is a folder.
+        // "[user@]host:path". With a slash before the colon it is a folder, and one letter there is a Windows drive.
         guard let colon = remote.utf8.firstIndex(of: UInt8(ascii: ":")) else { return nil }
         let server = remote.utf8[..<colon]
         let host = server.lastIndex(of: UInt8(ascii: "@")).map { server[server.index(after: $0)...] } ?? server
         let path = remote.utf8[colon...].dropFirst().drop { $0 == UInt8(ascii: "/") }
-        guard !server.contains(UInt8(ascii: "/")), !host.isEmpty, !path.isEmpty else { return nil }
+        guard !server.contains(UInt8(ascii: "/")), host.count > 1, !path.isEmpty else { return nil }
         page.scheme = "https"
         page.host = String(decoding: host, as: UTF8.self)
         page.path = "/" + Self.removingGitSuffix(String(decoding: path, as: UTF8.self))

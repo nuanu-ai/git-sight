@@ -37,7 +37,9 @@ public enum ImageVersion: Equatable {
     private static let shownSide = 3072
 
     /// The formats shown as pictures. An SVG is text, and its diff says more.
-    static let extensions: Set = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "ico"]
+    private static let extensions: Set = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp", "ico"]
+
+    static func isNamedLikeOne(_ path: String) -> Bool { extensions.contains((path as NSString).pathExtension.lowercased()) }
 }
 
 extension ImageVersion {
