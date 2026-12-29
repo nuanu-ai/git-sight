@@ -213,7 +213,11 @@ enum RepositoryInspectorIntegrationTests {
             ("a remote is rewritten as git rewrites it", RepositorySnapshotIntegrationTests.testARemoteIsRewrittenAsGitRewritesIt),
             ("a diff cut at its limit ends with a line", FileDiffIntegrationTests.testADiffCutAtItsLimitEndsWithALine),
             ("a file is read under the name git has for it", NameIntegrationTests.testAFileIsReadUnderTheNameGitHasForIt),
-            ("a branch is merged only with its own file", NameIntegrationTests.testABranchIsMergedOnlyWithItsOwnFile)
+            ("a branch is merged only with its own file", NameIntegrationTests.testABranchIsMergedOnlyWithItsOwnFile),
+            ("an edited file is compared under the name git has for it", NameIntegrationTests.testAnEditedFileIsComparedUnderTheNameGitHasForIt),
+            ("a file the disk names otherwise is not new", NameIntegrationTests.testAFileTheDiskNamesOtherwiseIsNotNew),
+            ("a branch is read under the name git has for it", NameIntegrationTests.testABranchIsReadUnderTheNameGitHasForIt),
+            ("a branch on a disk that rewrites names is still current", NameIntegrationTests.testABranchOnADiskThatRewritesNamesIsStillCurrent)
         ] {
             await run(name: name, test, failures: &failures)
         }

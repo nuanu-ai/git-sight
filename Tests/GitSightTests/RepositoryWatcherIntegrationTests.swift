@@ -101,7 +101,7 @@ enum RepositoryWatcherIntegrationTests {
         let rootURL = makeRoot()
         defer { try? FileManager.default.removeItem(at: rootURL) }
         let repositoryURL = try makeRepository(at: rootURL.appendingPathComponent("repository"))
-        try "\u{301}ignored\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "\u{301}ignored\ncaf\u{E9}\n".write(to: repositoryURL.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
         let repository = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         let changes = ChangeLog()
         let watcher = RepositoryWatcher(repositories: [repository]) { changes.add($0) }
@@ -109,6 +109,8 @@ enum RepositoryWatcherIntegrationTests {
 
         // Not atomically: that writes a file by another name first, which would be reported.
         try "ignored\n".write(to: repositoryURL.appendingPathComponent("\u{301}ignored"), atomically: false, encoding: .utf8)
+        // On the disk decomposed, in .gitignore composed: one name to git on a Mac.
+        close(open(repositoryURL.path + "/cafe\u{301}", O_CREAT | O_WRONLY, 0o644))
         try await Task.sleep(for: .seconds(1))
         try expectEqual(changes.paths, [], "a write to an ignored file so named is not reported")
         try "page\n".write(to: repositoryURL.appendingPathComponent("\u{301}page"), atomically: false, encoding: .utf8)
