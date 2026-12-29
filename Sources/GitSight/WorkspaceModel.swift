@@ -106,6 +106,7 @@ final class WorkspaceModel {
     private var historyTask: Task<Void, Never>?
     private var filesTask: Task<Void, Never>?
     private var diffTask: Task<Void, Never>?
+    private var copyTask: Task<Void, Never>?
 
     init() {
         if let path = UserDefaults.standard.string(forKey: Self.rootKey) {
@@ -673,7 +674,8 @@ final class WorkspaceModel {
                 if let file = self.diffFile {
                     if let current = files.first(where: { $0 == file }) ?? files.first(where: { $0.path == file.path }) {
                         self.diffFile = current
-                        self.loadDiff(refreshing: true)
+                        // Another row's diff is not this one's, even for the moment it takes to read.
+                        self.loadDiff(refreshing: current == file)
                     } else {
                         self.closeDiff()
                     }
@@ -765,10 +767,11 @@ final class WorkspaceModel {
     func copyMessage(of commit: CommitSnapshot) {
         guard let path = selectedPath else { return }
         let copies = NSPasteboard.general.changeCount
-        Task {
+        copyTask?.cancel()
+        copyTask = Task {
             let message = await Task.detached(priority: .userInitiated) { try? RepositoryInspector().message(of: commit, in: path) }.value
-            // Something copied while git was reading is newer.
-            if NSPasteboard.general.changeCount == copies { Workspace.copy(message ?? commit.subject) }
+            // A later request takes this one's place, and something copied while git was reading is newer.
+            if !Task.isCancelled, NSPasteboard.general.changeCount == copies { Workspace.copy(message ?? commit.subject) }
         }
     }
 
