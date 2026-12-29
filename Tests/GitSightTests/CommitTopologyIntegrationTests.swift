@@ -2,6 +2,27 @@ import Foundation
 import GitSightCore
 
 enum CommitTopologyIntegrationTests {
+    /// "Copy Message" takes the message as it was written, where the graph shows one line of it.
+    static func testACommitsMessageIsReadWhole() throws {
+        let rootURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        try runGit(in: rootURL, ["init", "-b", "main"])
+        try runGit(in: rootURL, ["config", "user.name", "Test User"])
+        try runGit(in: rootURL, ["config", "user.email", "test@example.com"])
+        let message = "fix: the subject\nruns on here\n\nWhy, with an accent: é.\n\n- one\n- two"
+        try runGit(in: rootURL, ["commit", "--allow-empty", "-m", message])
+        try runGit(in: rootURL, ["commit", "--allow-empty", "-m", "Later"])
+
+        let inspector = RepositoryInspector()
+        let commit = try inspector.history(of: ["HEAD"], in: rootURL)[1]
+        try expectEqual(try inspector.message(of: commit, in: rootURL), message, "the message without git's closing newline")
+    }
+
     static func testMergeCommitHasStableParentEdgesAndDistinctRails() throws {
         let fileManager = FileManager.default
         let projectRoot = URL(fileURLWithPath: #filePath)

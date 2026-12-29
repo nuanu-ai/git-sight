@@ -190,7 +190,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a stash shows its picture before and after", ImageDiffIntegrationTests.testAStashShowsItsPictureBeforeAndAfter),
             ("a file that is no picture is not shown as one", ImageDiffIntegrationTests.testAFileThatIsNoPictureIsNotShownAsOne),
             ("a huge picture is not loaded whole", ImageDiffIntegrationTests.testAHugePictureIsNotLoadedWhole),
-            ("showing a picture runs no program from the repository", ImageDiffIntegrationTests.testShowingAPictureRunsNoProgramFromTheRepository)
+            ("showing a picture runs no program from the repository", ImageDiffIntegrationTests.testShowingAPictureRunsNoProgramFromTheRepository),
+            ("a commit's message is read whole", CommitTopologyIntegrationTests.testACommitsMessageIsReadWhole)
         ] {
             await run(name: name, test, failures: &failures)
         }

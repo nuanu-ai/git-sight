@@ -320,6 +320,11 @@ public struct RepositoryInspector {
         return commits
     }
 
+    /// A commit's whole message; the history has only its first line.
+    public func message(of commit: CommitSnapshot, in repositoryURL: URL) throws -> String {
+        commit.subject
+    }
+
     /// The whole history behind `tips`, with commits that no remote branch holds marked.
     public func history(of tips: [String], in repositoryURL: URL, limit: Int = historyPage) throws -> [CommitSnapshot] {
         try marked(history(in: repositoryURL, revisions: tips, limit: limit), tips: tips, in: repositoryURL)
