@@ -194,7 +194,8 @@ enum RepositoryInspectorIntegrationTests {
             ("a commit's message is read whole", CommitTopologyIntegrationTests.testACommitsMessageIsReadWhole),
             ("a commit's text forges no commit", GitSafetyIntegrationTests.testACommitsTextForgesNoCommit),
             ("a repository's names are never options", GitSafetyIntegrationTests.testARepositorysNamesAreNeverOptions),
-            ("an option is no revision", GitSafetyIntegrationTests.testAnOptionIsNoRevision)
+            ("an option is no revision", GitSafetyIntegrationTests.testAnOptionIsNoRevision),
+            ("a path stays in its worktree", ImageDiffIntegrationTests.testAPathStaysInItsWorktree)
         ] {
             await run(name: name, test, failures: &failures)
         }

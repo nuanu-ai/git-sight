@@ -174,6 +174,62 @@ enum ImageDiffIntegrationTests {
         }
     }
 
+    /// The file list is a moment old when a file is opened. A folder or a file in it may have become a link by
+    /// then, and nothing outside the worktree is shown for one of its files.
+    static func testAPathStaysInItsWorktree() throws {
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
+            let inspector = RepositoryInspector()
+            let outsideURL = rootURL.appendingPathComponent("outside")
+            let artURL = repositoryURL.appendingPathComponent("art")
+            func fill(_ folder: URL, _ data: Data, _ text: String) throws {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                for name in ["logo.png", "new.png"] { try data.write(to: folder.appendingPathComponent(name)) }
+                // A name that starts with an accent, which Swift reads as one character with the slash before it.
+                for name in ["notes.txt", "\u{301}.txt"] { try "\(text)\n".write(to: folder.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+            }
+            /// What opening a file shows: its pictures or its new lines, or that it cannot be read.
+            func shown(_ status: String, _ path: String) -> String {
+                guard let diff = try? inspector.uncommittedDiff(of: CommitFileSnapshot(status: status, path: path), in: repositoryURL) else { return "no file" }
+                return diff.images == nil ? diff.lines.filter { $0.kind == .added }.map(\.text).joined(separator: ",") : describe(diff)
+            }
+            func listed(_ path: String) -> Bool { WorktreeFile.url(of: path, in: repositoryURL) != nil }
+
+            try fill(artURL, picture(3, 2), "mine")
+            try runGit(in: repositoryURL, ["add", "art/logo.png"])
+            try runGit(in: repositoryURL, ["commit", "-m", "Logo"])
+            try picture(5, 4).write(to: artURL.appendingPathComponent("logo.png"))
+            try fill(outsideURL, picture(9, 8), "theirs")
+            let files = [("M", "art/logo.png"), ("?", "art/new.png"), ("?", "art/notes.txt"), ("?", "art/\u{301}.txt")]
+            try expectEqual(files.map(shown), ["3x2 -> 5x4", "none -> 3x2", "mine", "mine"], "files in the worktree are shown")
+            try expectEqual(files.map { listed($0.1) }, [true, true, true, true], "and Finder can be asked for them")
+
+            for (status, path) in [("?", "../outside/new.png"), ("?", "art/../../outside/notes.txt"), ("M", "../outside/logo.png"), ("?", outsideURL.appendingPathComponent("notes.txt").path)] {
+                try expectEqual(shown(status, path), "no file", "\(path) leads out of the worktree")
+                try expectEqual(listed(path), false, "Finder is not asked for \(path)")
+            }
+
+            // The file itself becomes a link: git would hold its path, so that is what there is to see.
+            try FileManager.default.removeItem(at: artURL.appendingPathComponent("logo.png"))
+            try FileManager.default.createSymbolicLink(at: artURL.appendingPathComponent("logo.png"), withDestinationURL: outsideURL.appendingPathComponent("logo.png"))
+            try expectEqual(shown("M", "art/logo.png"), "3x2 -> not a picture", "a link's target is not read")
+            try FileManager.default.removeItem(at: outsideURL.appendingPathComponent("logo.png"))
+            try expectEqual(listed("art/logo.png"), true, "Finder shows the link, wherever it points")
+            try picture(9, 8).write(to: outsideURL.appendingPathComponent("logo.png"))
+
+            // The folder becomes a link to one outside with files by the same names.
+            try FileManager.default.removeItem(at: artURL)
+            try FileManager.default.createSymbolicLink(at: artURL, withDestinationURL: outsideURL)
+            try expectEqual(files.map(shown), ["3x2 -> none", "no file", "no file", "no file"], "files behind a link are gone from the worktree")
+            try expectEqual(files.map { listed($0.1) }, [false, false, false, false], "and Finder is not asked for them")
+
+            // The worktree itself may be opened through a link: that is where the user keeps it.
+            let linkURL = rootURL.appendingPathComponent("link")
+            try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: repositoryURL)
+            try picture(7, 6).write(to: repositoryURL.appendingPathComponent("top.png"))
+            try expectEqual(describe(try inspector.uncommittedDiff(of: CommitFileSnapshot(status: "?", path: "top.png"), in: linkURL)), "none -> 7x6", "a repository behind a link is read")
+        }
+    }
+
     /// Filters and text converters for pictures, set up in the repository's own config, stay off: the picture
     /// shown is the one git stored.
     static func testShowingAPictureRunsNoProgramFromTheRepository() throws {
