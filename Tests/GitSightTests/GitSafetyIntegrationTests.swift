@@ -125,6 +125,122 @@ enum GitSafetyIntegrationTests {
         try expectEqual(indexAfter[.modificationDate] as? Date, indexBefore[.modificationDate] as? Date, "reading a repository never rewrites its index")
     }
 
+    /// A commit's subject and its author's name are any text, control characters included. Whatever they hold,
+    /// the history is the commits git has, and what it says about one never reaches git as an option:
+    /// `--output=<path>` would write a file.
+    static func testACommitsTextForgesNoCommit() throws {
+        try withRepository { repositoryURL, rootURL in
+            let markerURL = rootURL.appendingPathComponent("written")
+            // What once separated the fields and the commits: the end of this commit, one that does not exist,
+            // and the start of a third that takes what git prints next.
+            let date = "2026-01-01T00:00:00Z"
+            let forged = "\(date)\u{1F}\u{1F}\u{1E}>\u{1F}--output=\(markerURL.path)\u{1F}abc\u{1F}Forged\u{1F}Mallory\u{1F}\(date)\u{1F}--output=\(markerURL.path)\u{1F}\u{1E}>\u{1F}abc\u{1F}abc\u{1F}Rest"
+            let forgedSubject = "Subject\u{1F}Mallory\u{1F}\(forged)"
+            let forgedAuthor = "Mallory\u{1F}\(forged)\u{1F}Mallory"
+            for (subject, author) in [("Plain", "Test User"), (forgedSubject, "Test User"), ("Author", forgedAuthor)] {
+                try "\(subject)\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+                try runGit(in: repositoryURL, ["add", "tracked.txt"])
+                try runGit(in: repositoryURL, ["commit", "-m", subject], environment: ["GIT_AUTHOR_NAME": author])
+            }
+            let inspector = RepositoryInspector()
+            for history in [try inspector.history(of: ["HEAD"], in: repositoryURL), try inspector.repositoryHistory(in: repositoryURL)] {
+                for commit in history {
+                    _ = try? inspector.changedFiles(in: repositoryURL, commit: commit)
+                    _ = try? inspector.diff(of: "tracked.txt", in: commit, repositoryURL: repositoryURL)
+                    _ = try? inspector.message(of: commit, in: repositoryURL)
+                }
+                try expectEqual(FileManager.default.fileExists(atPath: markerURL.path), false, "opening every commit writes no file")
+                let commits = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-list", "HEAD"]).split(separator: "\n").map(String.init)
+                try expectEqual(history.map(\.fullHash), commits, "the history is the commits git has")
+                try expectEqual(history.map(\.subject), ["Author", forgedSubject, "Plain"], "a subject is shown whole")
+                try expectEqual(history.map(\.author), [forgedAuthor, "Test User", "Test User"], "and so is an author's name")
+            }
+        }
+    }
+
+    /// A repository's own files decide what its server's HEAD and a branch's upstream are called. A name made to
+    /// look like an option, or like the end of one branch and the start of another, is no branch and writes nothing.
+    static func testARepositorysNamesAreNeverOptions() throws {
+        try withRepository { repositoryURL, _ in
+            for name in ["One", "Two"] {
+                try "\(name)\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+                try runGit(in: repositoryURL, ["add", "tracked.txt"])
+                try runGit(in: repositoryURL, ["commit", "-m", name])
+            }
+            let head = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "HEAD"])
+            try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com/demo.git"])
+            try runGit(in: repositoryURL, ["update-ref", "refs/remotes/origin/main", "HEAD"])
+            try runGit(in: repositoryURL, ["update-ref", "refs/remotes/origin/develop", "HEAD~1"])
+            try runGit(in: repositoryURL, ["branch", "side", "HEAD~1"])
+            // origin/HEAD points at a ref by an option's name, which git finds as a file in .git.
+            let gitURL = repositoryURL.appendingPathComponent(".git")
+            try head.write(to: gitURL.appendingPathComponent("--output=written-base"), atomically: true, encoding: .utf8)
+            try "ref: --output=written-base\n".write(to: gitURL.appendingPathComponent("refs/remotes/origin/HEAD"), atomically: true, encoding: .utf8)
+            // The fetch rule gives main an upstream by such a name, and side one with a made-up branch in it.
+            let forged = "x\u{1F}\u{1E}\nrefs/heads/forged\u{1F}--output=written-tip\u{1F}\u{1F}\u{1F}\u{1F}\u{1F}\u{1F}"
+            try runGit(in: repositoryURL, ["config", "remote.origin.fetch", "refs/heads/main:--output=written-upstream"])
+            try runGit(in: repositoryURL, ["config", "--add", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"])
+            for (branch, merge) in [("main", "main"), ("side", forged)] {
+                try runGit(in: repositoryURL, ["config", "branch.\(branch).remote", "origin"])
+                try runGit(in: repositoryURL, ["config", "branch.\(branch).merge", "refs/heads/\(merge)"])
+            }
+            let names = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["for-each-ref", "--format=%(symref)%(upstream)", "refs/heads", "refs/remotes/origin/HEAD"])
+            try expectEqual(names, "--output=written-upstream\nrefs/remotes/origin/\(forged)\n--output=written-base", "git itself takes the names")
+
+            let inspector = RepositoryInspector()
+            var branches: [String] = []
+            var base: String?
+            var subjects: [[String]] = []
+            // What goes wrong here must not hide a file written on the way.
+            let read = Result {
+                let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
+                (branches, base) = (snapshot.branches.map(\.name), snapshot.baseRef)
+            }
+            for everyBranch in [true, false] {
+                subjects.append((try? inspector.repositoryHistory(in: repositoryURL, everyBranch: everyBranch, base: base).map(\.subject)) ?? [])
+            }
+            let written = try FileManager.default.contentsOfDirectory(atPath: repositoryURL.path).filter { $0.hasPrefix("written") }
+            try expectEqual(written, [], "reading the repository writes no file")
+            try read.get()
+            try expectEqual(branches, ["main", "side"], "the branches are the ones git has")
+            try expectEqual(base, "refs/remotes/origin/main", "the base is a branch of the server")
+            try expectEqual(subjects, [["Two", "One"], ["Two", "One"]], "the graph is drawn whole")
+        }
+    }
+
+    /// Whoever hands the inspector a commit, a stash or a line of history that is an option gets an error, not git's answer.
+    static func testAnOptionIsNoRevision() throws {
+        try withRepository { repositoryURL, rootURL in
+            try "one\n".write(to: repositoryURL.appendingPathComponent("tracked.txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", "tracked.txt"])
+            try runGit(in: repositoryURL, ["commit", "-m", "One"])
+            let head = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines)
+            let markerURL = rootURL.appendingPathComponent("written")
+            let option = "--output=\(markerURL.path)"
+            func commit(_ hash: String, parents: [String] = []) -> CommitSnapshot {
+                CommitSnapshot(fullHash: hash, shortHash: "abc", subject: "Forged", author: "Mallory", date: Date(), parents: parents, refs: [])
+            }
+            let inspector = RepositoryInspector()
+            let file = CommitFileSnapshot(status: "M", path: "tracked.txt")
+            let calls: [(String, () throws -> Void)] = [
+                ("a commit's files", { _ = try inspector.changedFiles(in: repositoryURL, commit: commit(option)) }),
+                ("a commit's diff", { _ = try inspector.diff(of: "tracked.txt", in: commit(option), repositoryURL: repositoryURL) }),
+                ("a picture's parent", { _ = try inspector.diff(of: "logo.png", in: commit(head, parents: [option]), repositoryURL: repositoryURL) }),
+                ("a commit's message", { _ = try inspector.message(of: commit(option), in: repositoryURL) }),
+                ("a stash's files", { _ = try inspector.stashFiles(in: repositoryURL, stash: option) }),
+                ("a stash's diff", { _ = try inspector.stashDiff(of: file, stash: option, in: repositoryURL) }),
+                ("a line of history", { _ = try inspector.history(in: repositoryURL, revisions: [option]) }),
+                ("the base", { _ = try inspector.repositoryHistory(in: repositoryURL, everyBranch: false, base: option) })
+            ]
+            for (name, call) in calls {
+                var refused = false
+                do { try call() } catch { refused = true }
+                try expectEqual(refused, true, "\(name) by an option's name is refused")
+                try expectEqual(FileManager.default.fileExists(atPath: markerURL.path), false, "\(name) by an option's name writes no file")
+            }
+        }
+    }
+
     /// A linked worktree may carry config of its own (`git config --worktree`). A filter defined only there runs
     /// no more than one in the repository's config when the repository is read.
     static func testAWorktreesOwnConfigRunsNoProgram() throws {
@@ -222,5 +338,20 @@ enum GitSafetyIntegrationTests {
         let snapshot = try RepositoryInspector().inspect(repositoryAt: repositoryURL)
         try expectEqual(snapshot.branches.map(\.name), ["main", "side"], "branches with a deleted upstream stay visible")
         try expectEqual(snapshot.currentBranch, "main", "repository with a deleted upstream on HEAD is still inspected")
+    }
+
+    static func withRepository(_ body: (_ repositoryURL: URL, _ rootURL: URL) throws -> Void) throws {
+        let rootURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
+        let repositoryURL = rootURL.appendingPathComponent("repository")
+        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootURL) }
+        try runGit(in: repositoryURL, ["init", "-b", "main"])
+        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
+        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
+        try body(repositoryURL, rootURL)
     }
 }

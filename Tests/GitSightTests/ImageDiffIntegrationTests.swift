@@ -5,7 +5,7 @@ import ImageIO
 
 enum ImageDiffIntegrationTests {
     static func testACommitShowsItsPictureBeforeAndAfter() throws {
-        try withRepository { repositoryURL, _ in
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
             let inspector = RepositoryInspector()
             // Names git or a shell could read as something else; the extension in capitals is a camera's.
             for name in ["logo.png", "-n.png", ":(glob)*.PNG", "new\nline \"quoted\" name.png"] {
@@ -48,7 +48,7 @@ enum ImageDiffIntegrationTests {
     }
 
     static func testUncommittedWorkShowsItsPictureBeforeAndAfter() throws {
-        try withRepository { repositoryURL, rootURL in
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
             let inspector = RepositoryInspector()
             /// Every uncommitted picture as the file list has it.
             func shown() throws -> [String] {
@@ -85,7 +85,7 @@ enum ImageDiffIntegrationTests {
     }
 
     static func testAStashShowsItsPictureBeforeAndAfter() throws {
-        try withRepository { repositoryURL, _ in
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
             let fileURL = repositoryURL.appendingPathComponent("logo.png")
             try picture(3, 2).write(to: fileURL)
             try commitAll(in: repositoryURL)
@@ -105,7 +105,7 @@ enum ImageDiffIntegrationTests {
     }
 
     static func testAFileThatIsNoPictureIsNotShownAsOne() throws {
-        try withRepository { repositoryURL, _ in
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
             let inspector = RepositoryInspector()
             func shown(_ name: String, _ data: Data) throws -> FileDiff {
                 try data.write(to: repositoryURL.appendingPathComponent(name))
@@ -137,7 +137,7 @@ enum ImageDiffIntegrationTests {
     }
 
     static func testAHugePictureIsNotLoadedWhole() throws {
-        try withRepository { repositoryURL, _ in
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, _ in
             let inspector = RepositoryInspector()
             let fileURL = repositoryURL.appendingPathComponent("logo.png")
             func uncommitted(_ data: Data) throws -> FileDiff {
@@ -177,7 +177,7 @@ enum ImageDiffIntegrationTests {
     /// Filters and text converters for pictures, set up in the repository's own config, stay off: the picture
     /// shown is the one git stored.
     static func testShowingAPictureRunsNoProgramFromTheRepository() throws {
-        try withRepository { repositoryURL, rootURL in
+        try GitSafetyIntegrationTests.withRepository { repositoryURL, rootURL in
             let fileURL = repositoryURL.appendingPathComponent("logo.png")
             try picture(3, 2).write(to: fileURL)
             try "*.png filter=shrink diff=shrink\n".write(to: repositoryURL.appendingPathComponent(".gitattributes"), atomically: true, encoding: .utf8)
@@ -210,21 +210,6 @@ enum ImageDiffIntegrationTests {
     }
 
     // MARK: - Fixtures
-
-    private static func withRepository(_ body: (_ repositoryURL: URL, _ rootURL: URL) throws -> Void) throws {
-        let rootURL = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent(".build/GitSightTests/\(UUID().uuidString)", isDirectory: true)
-        let repositoryURL = rootURL.appendingPathComponent("repository")
-        try FileManager.default.createDirectory(at: repositoryURL, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: rootURL) }
-        try runGit(in: repositoryURL, ["init", "-b", "main"])
-        try runGit(in: repositoryURL, ["config", "user.name", "Test User"])
-        try runGit(in: repositoryURL, ["config", "user.email", "test@example.com"])
-        try body(repositoryURL, rootURL)
-    }
 
     private static func commitAll(in repositoryURL: URL) throws {
         try runGit(in: repositoryURL, ["add", "--all"])
