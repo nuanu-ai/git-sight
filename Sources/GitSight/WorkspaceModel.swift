@@ -668,9 +668,10 @@ final class WorkspaceModel {
             switch result {
             case .success(let files):
                 self.rowFiles = files
-                // The open diff follows its file as it changes, and closes when the file is gone.
+                // The open diff follows its file as it changes, and closes when the file is gone. A path may have two
+                // rows, deleted from git and untracked; the other one takes over only when the open one is gone.
                 if let file = self.diffFile {
-                    if let current = files.first(where: { $0.path == file.path }) {
+                    if let current = files.first(where: { $0 == file }) ?? files.first(where: { $0.path == file.path }) {
                         self.diffFile = current
                         self.loadDiff(refreshing: true)
                     } else {
@@ -702,7 +703,7 @@ final class WorkspaceModel {
 
     /// Opens a file's diff, or closes it when that file's diff is already open.
     func toggleDiff(of file: CommitFileSnapshot) {
-        if diffFile?.path == file.path {
+        if diffFile == file {
             closeDiff()
         } else {
             diffFile = file
@@ -735,10 +736,12 @@ final class WorkspaceModel {
             let directory = repository.stashDirectory
             load = { try RepositoryInspector().stashDiff(of: file, stash: hash, in: directory) }
         }
-        let worker = Task.detached(priority: .userInitiated) { try load() }
         diffTask = Task { [weak self] in
+            // Replaced before it began, it starts no worker.
+            if Task.isCancelled { return }
+            let worker = Task.detached(priority: .userInitiated) { try load() }
             let result = await withTaskCancellationHandler { await worker.result } onCancel: { worker.cancel() }
-            guard let self, !Task.isCancelled, self.diffFile?.path == file.path else { return }
+            guard let self, !Task.isCancelled, self.diffFile == file else { return }
             switch result {
             case .success(let diff):
                 self.fileDiff = diff
@@ -761,9 +764,11 @@ final class WorkspaceModel {
     /// Copies the whole message; the graph has only its first line.
     func copyMessage(of commit: CommitSnapshot) {
         guard let path = selectedPath else { return }
+        let copies = NSPasteboard.general.changeCount
         Task {
             let message = await Task.detached(priority: .userInitiated) { try? RepositoryInspector().message(of: commit, in: path) }.value
-            Workspace.copy(message ?? commit.subject)
+            // Something copied while git was reading is newer.
+            if NSPasteboard.general.changeCount == copies { Workspace.copy(message ?? commit.subject) }
         }
     }
 

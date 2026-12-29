@@ -133,6 +133,11 @@ struct RepositoryGraph: View {
         }
     }
 
+    /// One path may have two rows: deleted from git, and still in the folder as untracked.
+    private static func fileKey(_ file: CommitFileSnapshot, owner: String) -> String {
+        "\(owner)|\(file.status)|\(file.path)"
+    }
+
     private func layout() -> Layout {
         var layout = Layout()
         let extrasByAnchor = Dictionary(grouping: extras.indices, by: { extras[$0].anchor })
@@ -151,7 +156,7 @@ struct RepositoryGraph: View {
             } else if let files {
                 // A stash with no files lists none; git makes no empty stash, so it holds staged changes alone.
                 if files.isEmpty { layout.rows.append(("\(owner)|empty", .note(owner.hasPrefix("stash:") ? "Staged changes only" : "No files changed"))) }
-                layout.rows += files.map { ("\(owner)|\($0.path)", .file($0)) }
+                layout.rows += files.map { (Self.fileKey($0, owner: owner), .file($0)) }
             } else {
                 layout.rows.append(("\(owner)|loading", .note(nil)))
             }
@@ -255,10 +260,10 @@ struct RepositoryGraph: View {
                     scroll(to: id, proxy: proxy)
                 }
                 // The diff pane takes the lower part; the clicked file scrolls back into view.
-                .onChange(of: openFile?.path) { _, path in
-                    guard let path, let openRow else { return }
+                .onChange(of: openFile) { _, file in
+                    guard let file, let openRow else { return }
                     DispatchQueue.main.async {
-                        withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo("\(key(openRow))|\(path)") }
+                        withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(Self.fileKey(file, owner: key(openRow))) }
                     }
                 }
             }
