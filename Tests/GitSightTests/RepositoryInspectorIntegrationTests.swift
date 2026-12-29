@@ -184,7 +184,13 @@ enum RepositoryInspectorIntegrationTests {
             ("a branch from a merged side branch is merged only with its changes", UnfinishedWorkIntegrationTests.testABranchFromAMergedSideBranchIsMergedOnlyWithItsChanges),
             ("a long history still finds a squashed branch", UnfinishedWorkIntegrationTests.testALongHistoryStillFindsASquashedBranch),
             ("without a base nothing is merged", UnfinishedWorkIntegrationTests.testWithoutABaseNothingIsMerged),
-            ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole)
+            ("a worktree with a newline in its name is read whole", UnfinishedWorkIntegrationTests.testAWorktreeWithANewlineInItsNameIsReadWhole),
+            ("a commit shows its picture before and after", ImageDiffIntegrationTests.testACommitShowsItsPictureBeforeAndAfter),
+            ("uncommitted work shows its picture before and after", ImageDiffIntegrationTests.testUncommittedWorkShowsItsPictureBeforeAndAfter),
+            ("a stash shows its picture before and after", ImageDiffIntegrationTests.testAStashShowsItsPictureBeforeAndAfter),
+            ("a file that is no picture is not shown as one", ImageDiffIntegrationTests.testAFileThatIsNoPictureIsNotShownAsOne),
+            ("a huge picture is not loaded whole", ImageDiffIntegrationTests.testAHugePictureIsNotLoadedWhole),
+            ("showing a picture runs no program from the repository", ImageDiffIntegrationTests.testShowingAPictureRunsNoProgramFromTheRepository)
         ] {
             await run(name: name, test, failures: &failures)
         }
