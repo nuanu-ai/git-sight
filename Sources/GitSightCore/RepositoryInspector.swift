@@ -69,14 +69,24 @@ public struct RepositoryInspector {
 
     /// How one file changed in a commit, against its first parent, as its file list counts it.
     public func diff(of path: String, in commit: CommitSnapshot, repositoryURL: URL) throws -> FileDiff {
-        try shownDiff(of: path, in: commit.fullHash, repositoryURL: repositoryURL)
+        try shownDiff(of: path, in: commit.fullHash, parent: commit.parents.first, repositoryURL: repositoryURL)
     }
 
     /// How one uncommitted file differs from HEAD; an untracked file is all new.
     public func uncommittedDiff(of file: CommitFileSnapshot, in worktreeURL: URL) throws -> FileDiff {
         // Before the first commit there is no HEAD to diff against, so every file is new.
         let hasHead = try git.optionalOutput(in: worktreeURL, ["rev-parse", "--verify", "--quiet", "HEAD"]) != nil
-        guard file.status != "?", hasHead else {
+        let isNew = file.status == "?" || !hasHead
+        return try withImages(
+            uncommittedLines(of: file, isNew: isNew, in: worktreeURL), of: file.path,
+            before: isNew ? nil : image(of: file.path, in: "HEAD", repositoryURL: worktreeURL),
+            // A file deleted from git may still be in the folder, listed once more as untracked.
+            after: file.status == "D" ? nil : ImageVersion(fileAt: worktreeURL.appendingPathComponent(file.path))
+        )
+    }
+
+    private func uncommittedLines(of file: CommitFileSnapshot, isNew: Bool, in worktreeURL: URL) throws -> FileDiff {
+        guard !isNew else {
             let arguments = ["diff"] + Self.diffOptions + ["--no-index", "--", "/dev/null", file.path]
             let result = try git.run(in: worktreeURL, arguments, config: filtersOff(in: worktreeURL))
             // --no-index exits with 1 when the files differ, which they always do here;
@@ -92,14 +102,45 @@ public struct RepositoryInspector {
     /// Untracked files live in the stash's third parent, a commit of their own.
     public func stashDiff(of file: CommitFileSnapshot, stash: String, in repositoryURL: URL) throws -> FileDiff {
         let untracked = try git.optionalOutput(in: repositoryURL, ["rev-parse", "--verify", "--quiet", "\(stash)^3:\(file.path)"]) != nil
-        return try shownDiff(of: file.path, in: untracked ? "\(stash)^3" : stash, repositoryURL: repositoryURL)
+        return try shownDiff(of: file.path, in: untracked ? "\(stash)^3" : stash, parent: untracked ? nil : "\(stash)^1", repositoryURL: repositoryURL)
     }
 
     /// One path of a commit, as diff-tree lists its files: a root commit all new, a merge against its first parent.
-    private func shownDiff(of path: String, in revision: String, repositoryURL: URL) throws -> FileDiff {
-        Self.fileDiff(try git.output(in: repositoryURL, [
+    private func shownDiff(of path: String, in revision: String, parent: String?, repositoryURL: URL) throws -> FileDiff {
+        let diff = Self.fileDiff(try git.output(in: repositoryURL, [
             "diff-tree", "-p", "--root", "--no-commit-id", "--diff-merges=first-parent", "--no-renames"
         ] + Self.diffOptions + [revision, "--", Self.literal(path)]))
+        return try withImages(
+            diff, of: path,
+            before: parent.flatMap { try image(of: path, in: $0, repositoryURL: repositoryURL) },
+            after: image(of: path, in: revision, repositoryURL: repositoryURL)
+        )
+    }
+
+    /// The diff with the pictures on both sides of it, read only for a changed file named like a picture.
+    private func withImages(
+        _ diff: FileDiff, of path: String, before: @autoclosure () throws -> ImageVersion?, after: @autoclosure () throws -> ImageVersion?
+    ) rethrows -> FileDiff {
+        guard ImageVersion.extensions.contains((path as NSString).pathExtension.lowercased()), diff.isBinary || !diff.lines.isEmpty else { return diff }
+        let images = ImageDiff(before: try before(), after: try after())
+        // With no picture on either side the diff says all there is.
+        guard [images.before, images.after].contains(where: { $0 != nil && $0 != .notAPicture }) else { return diff }
+        var diff = diff
+        diff.images = images
+        return diff
+    }
+
+    /// The picture a commit holds at `path`; nil where it holds nothing. cat-file prints a blob as stored:
+    /// no filter, text converter or Git LFS runs.
+    private func image(of path: String, in revision: String, repositoryURL: URL) throws -> ImageVersion? {
+        // "<mode> <type> <hash> <size>\t<path>", with "-" for the size of anything but a file.
+        let entry = try git.output(in: repositoryURL, ["ls-tree", "--long", "-z", revision, "--", Self.literal(path)])
+        guard !entry.isEmpty else { return nil }
+        let fields = entry.prefix { $0 != "\t" }.split(separator: " ")
+        // A submodule has no size; a symbolic link's blob is a path, which reads as no picture.
+        guard fields.count == 4, let size = Int(fields[3]) else { return .notAPicture }
+        guard size <= ImageVersion.byteLimit else { return .tooManyBytes(size) }
+        return ImageVersion(try git.data(in: repositoryURL, ["cat-file", "blob", String(fields[2])]))
     }
 
     /// A path as a name, never a glob: "a*.txt" means only that file.

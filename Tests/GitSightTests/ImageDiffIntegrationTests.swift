@@ -153,11 +153,12 @@ enum ImageDiffIntegrationTests {
             let commit = try inspector.history(of: ["HEAD"], in: repositoryURL)[0]
             try expectEqual(describe(try inspector.diff(of: "logo.png", in: commit, repositoryURL: repositoryURL)), "3x2 -> \(heavy.count) bytes", "and so is one in git")
 
-            // 20000 by 20000 pixels in the header of a file of a few bytes, as a picture made to exhaust memory has it.
+            // A BMP of a few bytes whose header says 20000 by 20000 pixels, as a picture made to exhaust memory has it.
             var bomb = Data("BM".utf8)
             for field: UInt32 in [54, 0, 54, 40, 20_000, 20_000, 1 | 24 << 16, 0, 0, 0, 0, 0, 0] {
                 withUnsafeBytes(of: field.littleEndian) { bomb.append(contentsOf: $0) }
             }
+            bomb.append(Data(count: 100))
             try expectEqual(describe(try uncommitted(bomb)), "\(heavy.count) bytes -> 20000x20000 pixels", "too many pixels are only counted")
 
             guard case .picture(let image, let width, let height, let bytes)? = try uncommitted(picture(4000, 10)).images?.after else {
