@@ -104,7 +104,8 @@ enum RepositorySnapshotIntegrationTests {
             try runGit(in: repositoryURL, ["remote", "add", "origin", "https://example.com"])
             for (remote, page) in [
                 ("@", nil), ("folder@", nil), ("@:", nil), ("git@:team/app", nil), (":", nil), ("github.com:", nil),
-                ("../folder/with:colon", nil), ("/folder/a@b:c", nil), ("file:///folder/app.git", nil),
+                ("../folder/with:colon", nil), ("/folder/a@b:c", nil), ("a b:team/app", nil), ("[::1]:team/app", nil), ("git://example.com/team/app.git", nil),
+                ("https:///team/app", nil), ("file:///folder/app.git", nil),
                 ("github.com:team/project.git", "https://github.com/team/project"),
                 ("git@github.com:team/project.git", "https://github.com/team/project"),
                 ("git@github.com:/team/project.git", "https://github.com/team/project"),

@@ -112,7 +112,8 @@ private final class Listener: @unchecked Sendable {
         // Chunks keep the argument list well under the system limit during a large build.
         for start in stride(from: 0, to: paths.count, by: 500) {
             let chunk = Array(paths[start..<min(start + 500, paths.count)])
-            guard let result = try? git.run(in: URL(fileURLWithPath: folder), ["check-ignore", "--"] + chunk) else { return false }
+            // "./" keeps a name that starts with a colon from being read as a pattern.
+            guard let result = try? git.run(in: URL(fileURLWithPath: folder), ["check-ignore", "--"] + chunk.map { "./" + $0 }) else { return false }
             // check-ignore prints one line per ignored path, and nothing when it fails.
             let ignored = String(decoding: result.standardOutput, as: UTF8.self).split(separator: "\n").count
             if ignored < chunk.count { return false }

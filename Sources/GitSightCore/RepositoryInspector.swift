@@ -1067,26 +1067,36 @@ public struct RepositoryInspector {
         return records
     }
 
+    /// The page of a remote: its host and path, as git reads them. nil for a folder or anything else with no server.
     private func webURL(from remote: String) -> URL? {
         let remote = remote.trimmingCharacters(in: .whitespacesAndNewlines)
-        if var components = URLComponents(string: remote), let scheme = components.scheme {
-            if scheme == "http" || scheme == "https" {
-                components.user = nil
-                components.password = nil
-                components.path = Self.removingGitSuffix(components.path)
-                return components.url
+        var page = URLComponents()
+        if remote.contains("://") {
+            guard let components = URLComponents(string: remote), let scheme = components.scheme?.lowercased(), components.host?.isEmpty == false else { return nil }
+            switch scheme {
+            case "http", "https":
+                page = components
+                page.user = nil
+                page.password = nil
+            case "ssh":
+                page.scheme = "https"
+                page.host = components.host
+            default: return nil
             }
-            if scheme == "ssh", let host = components.host {
-                return URL(string: "https://\(host)\(Self.removingGitSuffix(components.path))")
-            }
-            return nil
+            // Kept as written: an escaped "?" is a part of the path, and a plain one would end it.
+            page.percentEncodedPath = Self.removingGitSuffix(components.percentEncodedPath)
+            return page.url
         }
-
-        let hostAndPath = remote.contains("@") ? String(remote.split(separator: "@", maxSplits: 1)[1]) : remote
-        guard let colon = hostAndPath.firstIndex(of: ":") else { return nil }
-        let host = String(hostAndPath[..<colon])
-        let path = String(hostAndPath[hostAndPath.index(after: colon)...])
-        return URL(string: "https://\(host)/\(Self.removingGitSuffix(path))")
+        // "[user@]host:path". With a slash before the colon it is a folder.
+        guard let colon = remote.firstIndex(of: ":") else { return nil }
+        let server = remote[..<colon]
+        let host = server.lastIndex(of: "@").map { server[server.index(after: $0)...] } ?? server
+        let path = remote[remote.index(after: colon)...].drop { $0 == "/" }
+        guard !server.contains("/"), !host.isEmpty, !path.isEmpty else { return nil }
+        page.scheme = "https"
+        page.host = String(host)
+        page.path = "/" + Self.removingGitSuffix(String(path))
+        return page.url
     }
 
     private static func removingGitSuffix(_ path: String) -> String {
