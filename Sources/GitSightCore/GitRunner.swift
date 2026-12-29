@@ -9,11 +9,15 @@ struct GitResult {
     var isCut = false
 }
 
+/// Config for one call. A key is the bytes git compares: a filter's name in it need not be text, and Swift takes
+/// two names that look alike for one.
+typealias GitConfig = [(key: Data, value: String)]
+
 struct GitRunner {
     /// `config` goes through GIT_CONFIG_KEY_n and GIT_CONFIG_VALUE_n, which take any key as is,
     /// where `-c key=value` would split a key that contains "=". Past `outputLimit` bytes git is stopped, and what
     /// it printed up to there is its answer.
-    func run(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = [], outputLimit: Int = .max) throws -> GitResult {
+    func run(in repositoryURL: URL, _ arguments: [String], config: GitConfig = [], outputLimit: Int = .max) throws -> GitResult {
         let executable = Self.executable
         // A signed commit would make git log run gpg.program, which the repository's config may point anywhere.
         // Output is read as UTF-8, so git prints messages in it whatever i18n.logOutputEncoding the repository sets.
@@ -28,10 +32,7 @@ struct GitRunner {
         environment.merge(["GIT_OPTIONAL_LOCKS": "0", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "", "LC_ALL": "C", "LANG": "C"]) { _, new in new }
         if !config.isEmpty {
             environment["GIT_CONFIG_COUNT"] = String(config.count)
-            for (index, entry) in config.enumerated() {
-                environment["GIT_CONFIG_KEY_\(index)"] = entry.key
-                environment["GIT_CONFIG_VALUE_\(index)"] = entry.value
-            }
+            for (index, entry) in config.enumerated() { environment["GIT_CONFIG_VALUE_\(index)"] = entry.value }
         }
 
         func launchError(_ code: Int32) -> NSError {
@@ -83,7 +84,10 @@ struct GitRunner {
         }
 
         let argv = command.map { strdup($0) } + [nil]
-        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        let keys = config.enumerated().map { index, entry in
+            (Data("GIT_CONFIG_KEY_\(index)=".utf8) + entry.key + [0]).withUnsafeBytes { strdup($0.baseAddress!.assumingMemoryBound(to: CChar.self)) }
+        }
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + keys + [nil]
         defer {
             argv.forEach { free($0) }
             envp.forEach { free($0) }
@@ -256,7 +260,7 @@ struct GitRunner {
         waitForExit(pid, &status)
     }
 
-    func output(in repositoryURL: URL, _ arguments: [String], config: [(key: String, value: String)] = []) throws -> String {
+    func output(in repositoryURL: URL, _ arguments: [String], config: GitConfig = []) throws -> String {
         try output(from: run(in: repositoryURL, arguments, config: config), in: repositoryURL, arguments)
     }
 
@@ -268,7 +272,7 @@ struct GitRunner {
         String(decoding: try checked(result, in: repositoryURL, arguments), as: UTF8.self)
     }
 
-    private func checked(_ result: GitResult, in repositoryURL: URL, _ arguments: [String]) throws -> Data {
+    func checked(_ result: GitResult, in repositoryURL: URL, _ arguments: [String]) throws -> Data {
         guard result.status == 0 else {
             let details = result.standardError.trimmingCharacters(in: .whitespacesAndNewlines)
             throw NSError(

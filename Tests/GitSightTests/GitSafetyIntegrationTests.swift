@@ -241,9 +241,12 @@ enum GitSafetyIntegrationTests {
             try runGit(in: repositoryURL, ["commit", "--allow-empty", "-m", "Start"])
             let start = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["rev-parse", "HEAD"]).trimmingCharacters(in: .newlines)
             // A commit that says it is signed, so there is a signature to check.
+            try "work\n".write(to: repositoryURL.appendingPathComponent("work.txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", "work.txt"])
+            let tree = try CommitTopologyIntegrationTests.gitOutput(in: repositoryURL, ["write-tree"]).trimmingCharacters(in: .newlines)
             let commitURL = rootURL.appendingPathComponent("commit")
             try """
-            tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904
+            tree \(tree)
             parent \(start)
             author T <t@example.com> 1700000000 +0000
             committer T <t@example.com> 1700000000 +0000
@@ -319,7 +322,9 @@ enum GitSafetyIntegrationTests {
             }
             try runGit(in: repositoryURL, ["switch", "main"])
             // main takes done as a squash merge does, and moves on.
-            try commit("Work", "done.txt")
+            try "Work\n".write(to: repositoryURL.appendingPathComponent("done.txt"), atomically: true, encoding: .utf8)
+            try runGit(in: repositoryURL, ["add", "done.txt"])
+            try runGit(in: repositoryURL, ["commit", "-m", "Squashed"])
             try commit("Later", "later.txt")
             let looseURL = rootURL.appendingPathComponent("loose")
             try runGit(in: repositoryURL, ["worktree", "add", "--detach", looseURL.path])
@@ -336,7 +341,7 @@ enum GitSafetyIntegrationTests {
 
             let inspector = RepositoryInspector()
             let files = try inspector.repositoryHistory(in: repositoryURL).map { "\($0.subject): \(try inspector.changedFiles(in: repositoryURL, commit: $0).map(\.path).joined())" }
-            try expectEqual(Set(files), ["Start: start.txt", "Work: topic.txt", "Work: done.txt", "Later: later.txt", "Loose: loose.txt"], "every commit lists its files")
+            try expectEqual(Set(files), ["Start: start.txt", "Work: topic.txt", "Work: done.txt", "Squashed: done.txt", "Later: later.txt", "Loose: loose.txt"], "every commit lists its files")
             let snapshot = try inspector.inspect(repositoryAt: repositoryURL)
             try expectEqual(snapshot.branches.map { "\($0.name) \($0.unmergedCommits) \($0.merged == .sameChanges)" }, ["done 0 true", "main 0 false", "topic 1 false"], "branches are compared with the base")
             let loose = snapshot.worktrees.first { !$0.isMain }
